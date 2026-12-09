@@ -1,34 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#5B4CEB"/>
-      <stop offset="100%" stop-color="#3730A3"/>
-    </linearGradient>
-    <radialGradient id="sheen" cx="0.24" cy="0.18" r="0.72">
-      <stop offset="0%" stop-color="#A5B4FC" stop-opacity="0.30"/>
-      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#67E8F9"/>
-      <stop offset="50%" stop-color="#22D3EE"/>
-      <stop offset="100%" stop-color="#00ADD8"/>
-    </linearGradient>
-    <radialGradient id="core" cx="0.45" cy="0.38" r="0.65">
-      <stop offset="0%" stop-color="#1E2536"/>
-      <stop offset="100%" stop-color="#0F172A"/>
-    </radialGradient>
-    <clipPath id="squircle"><rect width="1024" height="1024" rx="228"/></clipPath>
-  </defs>
-  <g clip-path="url(#squircle)">
-    <rect width="1024" height="1024" fill="url(#bg)"/>
-    <rect width="1024" height="1024" fill="url(#sheen)"/>
-    <circle cx="512" cy="512" r="410" fill="url(#ring)"/>
-    <circle cx="512" cy="512" r="316" fill="url(#core)"/>
-    <circle cx="512" cy="512" r="316" fill="none" stroke="#000000" stroke-opacity="0.18" stroke-width="6"/>
-    <g fill="none" stroke="#FFFFFF" stroke-width="50" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M 308 421 L 454 421 Q 474 421 464 441 C 436 499 378 559 302 601"/>
-      <path d="M 402 513 L 480 599"/>
-      <path d="M 566 507 L 566 421 L 706 421 Q 726 421 722 441 C 712 511 680 567 618 603"/>
+  <defs><clipPath id="corners"><rect width="1024" height="1024" rx="228"/></clipPath></defs>
+  <g clip-path="url(#corners)">
+    <rect width="1024" height="1024" fill="#00ADD8"/>
+    <circle cx="512" cy="512" r="410" fill="#FFFFFF"/>
+    <circle cx="512" cy="512" r="322" fill="#1A1A1A"/>
+    <g fill="#FFFFFF">
+      <path d="M297.095 597.04 292.625 588.844Q289.892 583.876 291.755 578.288Q293.618 572.699 298.586 569.967Q382.538 525.756 423.272 453.726Q423.52 453.229 423.148 452.608Q422.775 451.987 422.03 451.987H322.182Q316.469 451.987 312.246 447.765Q308.024 443.542 308.024 437.83V428.888Q308.024 423.175 312.246 418.953Q316.469 414.731 322.182 414.731H455.313Q461.025 414.731 465.248 418.953Q469.47 423.175 469.47 428.888V437.83Q469.47 452.236 463.261 464.406Q447.613 493.218 425.507 518.801Q424.017 520.291 425.507 521.782Q452.829 545.874 481.392 572.948Q485.615 576.922 485.615 582.759Q485.615 588.596 481.392 592.57L473.693 600.021Q469.47 604.243 463.633 604.243Q457.796 604.243 453.574 600.269Q427.246 574.686 398.931 549.352Q397.192 548.11 395.702 549.352Q360.184 581.641 316.717 603.25Q311.253 605.982 305.54 604.119Q299.828 602.256 297.095 597.04Z"/>
+      <path d="M552.18 512.592Q546.468 512.592 542.245 508.369Q538.023 504.147 538.023 498.434V430.875Q538.023 425.162 542.245 421.064Q546.468 416.966 552.18 416.966H719.091Q724.804 416.966 728.902 421.064Q733 425.162 733 430.875V474.341Q733 535.443 698.6 569.222Q664.199 603.002 591.921 609.211Q585.96 609.708 581.365 605.982Q576.77 602.256 575.776 596.295L574.534 587.105Q573.789 581.393 577.391 576.922Q580.992 572.451 586.457 571.954Q644.329 566.242 668.173 543.639Q692.018 521.037 692.018 474.341V457.203Q692.018 454.968 689.782 454.968H580.247Q578.26 454.968 578.26 457.203V498.434Q578.26 504.147 574.038 508.369Q569.815 512.592 564.102 512.592Z"/>
     </g>
   </g>
 </svg>

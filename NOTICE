@@ -34,3 +34,8 @@ The bundled source book icons and the Suwayomi Go app icon and favicon were
 freshly authored for this project and are covered by its license. They do not
 reproduce upstream SVG or PNG logo files. Container builds include dependency
 license files under /usr/share/licenses/suwayomi-go.
+
+The app artwork uses katakana outlines from M PLUS Rounded 1c ExtraBold
+(Copyright 2016 The Rounded M+ Project Authors, SIL Open Font License 1.1).
+Font source: https://github.com/google/fonts/tree/main/ofl/mplusrounded1c
+License: https://openfontlicense.org/open-font-license-official-text/
