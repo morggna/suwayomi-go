@@ -26,12 +26,10 @@ func protectBrowserWrites(next http.Handler, localOnly bool, publicOrigin string
 				if r.TLS != nil {
 					scheme = "https"
 				}
-				expected := scheme + "://" + r.Host
-				if publicOrigin != "" && !localOnly {
-					expected = publicOrigin
-				}
+				allowed := strings.EqualFold(origin, scheme+"://"+r.Host) ||
+					(publicOrigin != "" && !localOnly && strings.EqualFold(origin, publicOrigin))
 				u, err := url.Parse(origin)
-				if err != nil || !strings.EqualFold(origin, expected) || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+				if err != nil || !allowed || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 					http.Error(w, "Cross-origin request denied", http.StatusForbidden)
 					return
 				}

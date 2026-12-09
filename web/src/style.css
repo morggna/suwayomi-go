@@ -14,6 +14,8 @@
 .reader-scroll.fit-original .reader-page { justify-items: start; }
 .reader-scroll.fit-original img { width: auto; height: auto; max-width: none; margin-inline: 0; }
 .reader-page, .poster { contain: layout style; }
+.mark { background: transparent; overflow: hidden; }
+.mark .brand-mark { width: 100%; height: 100%; display: block; }
 .reader-page { position: relative; }
 .page-frame { display: grid; width: 100%; place-items: center; }
 .reader-scroll.scroll .reader-page:has(.page-frame.measured) { min-height: 0; }
