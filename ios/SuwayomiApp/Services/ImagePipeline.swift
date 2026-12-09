@@ -17,16 +17,19 @@ enum EnhanceInfo: Equatable, Sendable {
     func label(mode: UpscaleMode, pending: Bool) -> String {
         switch self {
         case .metalFX(let w, let h, let outW, let outH, let ms):
-            return "MetalFX \(w)×\(h) → \(outW)×\(outH) · \(ms)ms"
+            return "本地 MetalFX \(w)×\(h) → \(outW)×\(outH) · \(ms)ms"
         case .metalFallback(let w, let h, let outW, let outH, let ms):
-            return "Metal 放大 \(w)×\(h) → \(outW)×\(outH) · \(ms)ms"
+            return "本地 Metal \(w)×\(h) → \(outW)×\(outH) · \(ms)ms"
         case .metalSharpen(let w, let h, let ms):
-            return "Metal 锐化 \(w)×\(h) · \(ms)ms"
+            return "本地 Metal 锐化 \(w)×\(h) · \(ms)ms"
         case .serverAI(let w, let h):
             return "服务端 AI 2× · \(w)×\(h)"
         case .original(let w, let h, let reason):
             if mode == .off { return "原图 · \(w)×\(h)" }
-            if pending { return "增强中… · \(w)×\(h)" }
+            if pending {
+                let label = mode == .localMetal ? "本地增强中…" : "服务端 AI 增强中…"
+                return "\(label) · \(w)×\(h)"
+            }
             if mode == .localMetal { return "未超分 · \(w)×\(h)（\(reason ?? "跳过")）" }
             return "原图 · \(w)×\(h)（服务端未返回超分）"
         }

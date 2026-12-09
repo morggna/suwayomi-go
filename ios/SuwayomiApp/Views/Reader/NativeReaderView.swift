@@ -220,7 +220,7 @@ struct NativeReaderView: View {
                 readerButton("返回", icon: "chevron.backward", action: close)
                 VStack(alignment: .leading) {
                     Text(session.chapter.name ?? "章节").lineLimit(1)
-                    ReaderStatusLine(position: session.position, routeLabel: state.route.rawValue, fallbackBadge: upscaleMode.badge)
+                    ReaderStatusLine(position: session.position, isLAN: state.route.isLocal, fallbackBadge: upscaleMode.badge)
                 }
                 Spacer(minLength: 0)
                 Menu {
@@ -280,7 +280,7 @@ struct NativeReaderView: View {
 
 private struct ReaderStatusLine: View {
     @ObservedObject var position: ReaderPosition
-    let routeLabel: String
+    let isLAN: Bool
     let fallbackBadge: String
 
     var body: some View {
@@ -288,7 +288,7 @@ private struct ReaderStatusLine: View {
             if position.statusActive {
                 Circle().fill(.green).frame(width: 5, height: 5).accessibilityHidden(true)
             }
-            Text("\(routeLabel) · \(position.statusText ?? fallbackBadge)")
+            Text("\(isLAN ? "局域网 · " : "")\(position.statusText ?? fallbackBadge)")
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
         }
     }
