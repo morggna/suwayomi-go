@@ -57,7 +57,7 @@ On macOS, install Xcode and XcodeGen, enter `ios/`, run `xcodegen generate`, and
 | `SUWAYOMI_GO_AUTH_MODE`, `SUWAYOMI_GO_AUTH_USERNAME`, `SUWAYOMI_GO_AUTH_PASSWORD`, `SUWAYOMI_GO_AUTH_PASSWORD_HASH` | Login mode and credentials |
 | `SUWAYOMI_GO_JWT_SECRET` | Optional session-signing override. The server creates a private secret file by default. |
 | `SUWAYOMI_GO_HTTP_PROXY`, `SUWAYOMI_GO_SOURCE_DOT_ADDR`, `SUWAYOMI_GO_SOURCE_DOT_NAME` | Optional outbound proxy and DNS-over-TLS resolver. The system resolver is the default. |
-| `SUWAYOMI_GO_UPSCALE_ENABLED`, `SUWAYOMI_GO_UPSCALE_MAX_WIDTH`, `SUWAYOMI_GO_UPSCALE_MAX_PIXELS`, `SUWAYOMI_GO_UPSCALE_WEBP_QUALITY` | Upscale switch and image limits. `lite` defaults to off and `vulkan` to on. |
+| `SUWAYOMI_GO_UPSCALE_ENABLED`, `SUWAYOMI_GO_UPSCALE_MAX_WIDTH`, `SUWAYOMI_GO_UPSCALE_MAX_PIXELS`, `SUWAYOMI_GO_UPSCALE_WEBP_QUALITY` | Upscale switch and image limits. `lite` defaults to off and `vulkan` to on. WebP quality defaults to `84`. `SUWAYOMI_GO_UPSCALE_QUALITY` also sets quality and takes precedence when both are set. |
 | `SUWAYOMI_GO_UPSCALE_FG_TIMEOUT_SECS`, `SUWAYOMI_GO_UPSCALE_TIMEOUT_SECS`, `SUWAYOMI_GO_UPSCALE_IDLE_TTL_SECS`, `SUWAYOMI_GO_UPSCALE_CACHE_MAX_MB` | Foreground deadline, background timeout, worker idle timeout, and upscale cache cap |
 | `SUWAYOMI_RENDER_GID` | Render-device group for Vulkan Compose |
 

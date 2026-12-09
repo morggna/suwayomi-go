@@ -14,7 +14,7 @@ function initialFit() {
 }
 
 export function Reader(){const {id,chapterId}=useParams();return <ChapterReader key={chapterId} mangaId={Number(id)} chapterId={Number(chapterId)}/>;}
-const Page=memo(function Page({path,index,active,preview,enhance,upscale,loaded}:{path:string;index:number;active:boolean;preview:boolean;enhance:boolean;upscale:boolean;loaded:(i:number,status:string)=>void}){
+const Page=memo(function Page({path,index,active,preview,enhance,upscale,retried,loaded}:{path:string;index:number;active:boolean;preview:boolean;enhance:boolean;upscale:boolean;retried:Set<string>;loaded:(i:number,status:string)=>void}){
   const [size,setSize]=useState<{width:number;height:number}>();
   const cachedEnhanced=upscale?peekImage(path):undefined;
   const enhanced=useImage(active&&upscale&&(enhance||cachedEnhanced?.status==='1')?path:undefined,true);
@@ -23,6 +23,21 @@ const Page=memo(function Page({path,index,active,preview,enhance,upscale,loaded}
   const original=useImage(active&&(preview||!!size)&&!readyEnhanced&&cachedEnhanced?.status!=='1'?`${path}/raw`:undefined);
   const displayed=readyEnhanced??original.image;
   const failed=enhanced.failed||(!displayed&&original.failed);
+  const {retry, image: enhancedImage}=enhanced;
+  useEffect(()=>{
+    if(!active||!upscale||!enhance||enhancedImage?.status!=='skipped'||retried.has(path))return;
+    let current=true;
+    let request:ReturnType<typeof prefetchImage>|undefined;
+    const timer=setTimeout(()=>{
+      retried.add(path);
+      request=prefetchImage(path,true);
+      void request.done.then(()=>{
+        // Adopt only a decoded 2× hit, preserving the raw image on any fallback.
+        if(current&&peekImage(path)?.status==='1')retry();
+      });
+    },4000);
+    return ()=>{current=false;clearTimeout(timer);request?.();};
+  },[active,upscale,enhance,enhancedImage,path,retried,retry]);
   useEffect(()=>{
     if(original.image&&(enhanced.failed||enhanced.image?.status==='skipped'))loaded(index,'skipped');
   },[enhanced.failed,enhanced.image,original.image,index,loaded]);
@@ -46,6 +61,9 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
   const root=useRef<HTMLDivElement>(null),jump=useRef(0),restore=useRef(false),seen=useRef(false);
   const displayedPage=useRef<number|undefined>(undefined);
   const onPageDisplay=useRef<((page:number)=>void)|undefined>(undefined);
+  const anchorRef=useRef(index);
+  const wakePrefetch=useRef<((previous:number)=>void)|undefined>(undefined);
+  const retried=useRef(new Set<string>());
   useEffect(()=>{
     let current=true;
     void gql<{fetchChapterPages:{chapter:Chapter;pages:string[]}}>('mutation($input:FetchChapterPagesInput!){fetchChapterPages(input:$input){chapter{id name lastPageRead isRead} pages}}',{input:{chapterId}}).then(({fetchChapterPages:r})=>{
@@ -83,52 +101,71 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
     return()=>{observer.disconnect();window.removeEventListener('scroll',trackVisible);cancelAnimationFrame(frame);};
   },[mode,pages]);
   useEffect(()=>{
-    if(!pages[index])return;
-    const targets=[...pages.slice(index+1),...pages.slice(0,index).reverse()];
-    const running=new Set<ReturnType<typeof prefetchImage>>();
-    let cancelled=false;
+    const previous=anchorRef.current;
+    anchorRef.current=index;
+    wakePrefetch.current?.(previous);
+  },[index]);
+  useEffect(()=>{
+    if(!pages.length)return;
+    const attempted=new Set<string>();
+    const running=new Map<string,{page:number;raw:boolean;abort:()=>void}>();
     let started=false;
+    let cancelled=false;
 
-    async function warm(path:string) {
-      if(cancelled||peekImage(path))return;
+    function warm(page:number,raw:boolean) {
+      const path=raw?`${pages[page]}/raw`:pages[page];
+      if(attempted.has(path)||running.has(path)||peekImage(path))return false;
+      attempted.add(path);
       const request=prefetchImage(path,true);
-      running.add(request);
-      await request.done;
-      running.delete(request);
+      running.set(path,{page,raw,abort:request});
+      void request.done.then(()=>{running.delete(path);fill();});
+      return true;
     }
-    async function warmRaw(paths:string[],concurrency:number) {
-      let next=0;
-      await Promise.all(Array.from({length:concurrency},async()=>{
-        while(!cancelled&&next<paths.length){
-          const path=paths[next++];
-          if(!upscale||peekImage(path)?.status!=='1')await warm(`${path}/raw`);
-        }
-      }));
-    }
-    async function warmChapter() {
-      if(!upscale){await warmRaw(targets,2);return;}
-      await warmRaw(pages.slice(index+1,index+4),2);
-      for(const path of targets){
-        if(cancelled)return;
-        await warm(path);
+    function fill() {
+      if(cancelled||!started)return;
+      const anchor=anchorRef.current;
+      let rawSlots=2-[...running.values()].filter(request=>request.raw).length;
+      const end=upscale?Math.min(anchor+4,pages.length):pages.length;
+      for(let page=anchor+1;page<end&&rawSlots>0;page++){
+        if((!upscale||peekImage(pages[page])?.status!=='1')&&warm(page,true))rawSlots--;
       }
+      if(!upscale){
+        for(let page=anchor-1;page>=0&&rawSlots>0;page--)if(warm(page,true))rawSlots--;
+        return;
+      }
+      if(running.size)return;
+      for(let page=anchor+1;page<pages.length;page++)if(warm(page,false))return;
+      for(let page=anchor-1;page>=0;page--)if(warm(page,false))return;
     }
     function start() {
       if(started||cancelled)return;
       started=true;
       clearTimeout(timer);
-      void warmChapter();
+      fill();
     }
     const timer=setTimeout(start,300);
-    onPageDisplay.current=page=>{if(page===index)start();};
-    if(displayedPage.current===index)start();
+    onPageDisplay.current=page=>{if(page===anchorRef.current)start();};
+    wakePrefetch.current=previous=>{
+      const anchor=anchorRef.current;
+      if(Math.abs(anchor-previous)>3){
+        for(const [path,request] of running){
+          if(request.page>=anchor-1&&request.page<=anchor+3)continue;
+          attempted.delete(path);
+          request.abort();
+        }
+      }
+      if(displayedPage.current===anchor)start();
+      fill();
+    };
+    if(displayedPage.current===anchorRef.current)start();
     return ()=>{
       cancelled=true;
       clearTimeout(timer);
       onPageDisplay.current=undefined;
-      for(const abort of running)abort();
+      wakePrefetch.current=undefined;
+      for(const request of running.values())request.abort();
     };
-  },[chapterId,pages,index,upscale]);
+  },[chapterId,pages,upscale]);
   const currentStatus=loaded[index];
   useEffect(()=>{
     if(!pages.length||currentStatus===undefined)return;
@@ -160,7 +197,7 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
       const fraction=e.clientX/window.innerWidth;if(fraction>1/3&&fraction<2/3)setHUD(x=>!x);else if(mode!=='webtoon')go(index+(fraction>2/3?1:-1)*(mode==='rtl'?-1:1));
     }}>{mode==='webtoon'?pages.map((p,i)=><Page key={p} path={p} index={i} upscale={upscale}
       active={i>=index-8&&i<=index+4} preview={i>=index-1&&i<=index+3}
-      enhance={i===index} loaded={track}/>):pages[index]&&<Page key={pages[index]} path={pages[index]} index={index} active preview enhance upscale={upscale} loaded={track}/>}</div>
+      enhance={i===index} retried={retried.current} loaded={track}/>):pages[index]&&<Page key={pages[index]} path={pages[index]} index={index} active preview enhance upscale={upscale} retried={retried.current} loaded={track}/>}</div>
     {hud&&<><header className="reader-top"><Link className="button" to={`/manga/${mangaId}`} aria-label="返回详情"><ArrowLeft size={20}/></Link><div className="reader-title"><strong>{detail?.manga.title}</strong><small>{chapter?.name}</small></div><button className={upscale?'reader-on':''} onClick={toggleUpscale}><Sparkles size={16}/> {upscale?'超分 2×':'原图'}</button>{currentStatus&&<span className="pill">{currentStatus==='1'?'超分 2×':currentStatus==='0'?'原图':'跳过'}</span>}<select aria-label="阅读模式" value={mode} onChange={e=>switchMode(e.target.value)}>{readingModes.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select><select aria-label="阅读尺寸" value={fit} onChange={e=>{setFit(e.target.value);localStorage.setItem('readerFit',e.target.value);}}>{fitModes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select><button aria-label="全屏" onClick={fullscreen}><Maximize size={17}/></button></header>
       <footer className="reader-bottom">
         {prev?<Link rel="prev" className="button" to={`/manga/${mangaId}/chapter/${prev.id}`}><ChevronLeft size={17}/> 上一话</Link>:<button disabled>上一话</button>}

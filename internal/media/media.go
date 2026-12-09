@@ -54,11 +54,7 @@ func (s Server) Register(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/manga/") {
-			h := w.Header()
-			h.Set("Cache-Control", "private, no-store, no-cache, must-revalidate")
-			h.Set("CDN-Cache-Control", "no-store")
-			h.Set("Pragma", "no-cache")
-			h.Add("Vary", "Authorization")
+			setMangaCacheDefaults(w.Header())
 		}
 		protected.ServeHTTP(w, r)
 	})
@@ -79,15 +75,24 @@ func (s Server) Register(mux *http.ServeMux) {
 		api.Handle(pattern, handler)
 	}
 }
-func reply(w http.ResponseWriter, r *http.Request, b []byte) {
+
+func setMangaCacheDefaults(h http.Header) {
+	h.Set("Cache-Control", "private, no-store, no-cache, must-revalidate")
+	h.Set("CDN-Cache-Control", "no-store")
+	h.Set("Pragma", "no-cache")
+	h.Add("Vary", "Authorization")
+}
+
+func reply(w http.ResponseWriter, r *http.Request, b []byte, cacheControl string) {
 	t := cbz.ContentType(b)
 	if t == "" || len(b) > cbz.Limit {
 		http.Error(w, "Invalid image", 502)
 		return
 	}
 	w.Header().Set("Content-Type", t)
-	if w.Header().Get("Cache-Control") == "" {
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+		w.Header().Del("Pragma")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	tag := fmt.Sprintf("\"%x\"", sha256.Sum256(b))
@@ -109,7 +114,7 @@ func (s Server) icon(w http.ResponseWriter, r *http.Request) {
 	}
 	if name == "eu.kanade.tachiyomi.source.local" {
 		b, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJN8AAAAASUVORK5CYII=")
-		reply(w, r, b)
+		reply(w, r, b, "private, max-age=3600")
 		return
 	}
 	b, e := assets.Icons.ReadFile("icons/" + name + ".png")
@@ -117,7 +122,7 @@ func (s Server) icon(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	reply(w, r, b)
+	reply(w, r, b, "private, max-age=3600")
 }
 func (s Server) thumbnail(w http.ResponseWriter, r *http.Request) {
 	id, e := strconv.Atoi(r.PathValue("id"))
@@ -131,15 +136,16 @@ func (s Server) thumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(s.Cache, "thumbnails", strconv.Itoa(id))
+	const cacheControl = "private, max-age=604800"
 	if m.Thumbnail == "" {
 		if b, ok := readImage(path); ok {
-			reply(w, r, b)
+			reply(w, r, b, cacheControl)
 		} else {
 			http.NotFound(w, r)
 		}
 		return
 	}
-	s.cached(w, r, path, func(ctx context.Context) ([]byte, error) {
+	s.cached(w, r, path, cacheControl, func(ctx context.Context) ([]byte, error) {
 		p := source.PageInfo{ImageURL: m.Thumbnail}
 		adapter := s.Sources.Get(m.SourceID)
 		if adapter != nil && (adapter.ID() != "0" || strings.HasPrefix(p.ImageURL, "local:")) {
@@ -195,7 +201,11 @@ func (s Server) servePage(w http.ResponseWriter, r *http.Request, toggle string)
 		log.Printf("media page error manga=%d ch=%d page=%d err=invalid image", m, i, page)
 	}
 	w.Header().Set("X-Suwayomi-Upscaled", status)
-	reply(w, r, data)
+	cacheControl := ""
+	if status != "skipped" {
+		cacheControl = "private, max-age=86400"
+	}
+	reply(w, r, data, cacheControl)
 	if toggle != "0" && r.Context().Err() == nil {
 		end := c.PageCount
 		if end > shortChapterLimit {
@@ -296,7 +306,7 @@ func (s Server) loadRemotePage(ctx context.Context, c db.Chapter, page int, back
 	data, _, err := adapter.FetchImage(ctx, pages[page])
 	return data, err
 }
-func (s Server) cached(w http.ResponseWriter, r *http.Request, path string, load func(context.Context) ([]byte, error)) {
+func (s Server) cached(w http.ResponseWriter, r *http.Request, path, cacheControl string, load func(context.Context) ([]byte, error)) {
 	b, e := s.loadCached(r.Context(), path, load)
 	if errors.Is(e, cbz.ErrPage) {
 		http.Error(w, "Page not found", 404)
@@ -306,7 +316,7 @@ func (s Server) cached(w http.ResponseWriter, r *http.Request, path string, load
 		http.Error(w, "Image unavailable", 502)
 		return
 	}
-	reply(w, r, b)
+	reply(w, r, b, cacheControl)
 }
 
 func (s Server) loadCached(ctx context.Context, path string, load func(context.Context) ([]byte, error)) ([]byte, error) {
@@ -377,6 +387,9 @@ func WithoutRedirects(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clean := path.Clean(r.URL.Path)
 		if clean == "/api/v1" || (strings.HasPrefix(r.URL.Path, "/api/v1/") || strings.HasPrefix(clean, "/api/v1/")) && clean != r.URL.Path {
+			if strings.HasPrefix(r.URL.Path, "/api/v1/manga/") || strings.HasPrefix(clean, "/api/v1/manga/") {
+				setMangaCacheDefaults(w.Header())
+			}
 			http.NotFound(w, r)
 			return
 		}

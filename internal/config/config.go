@@ -99,7 +99,11 @@ func Load() (Config, error) {
 			*target = v
 		}
 	}
-	for key, target := range map[string]*int{"SCALE": &c.Scale, "NOISE": &c.Noise, "MAX_WIDTH": &c.MaxWidth, "MAX_PIXELS": &c.MaxPixels, "CONCURRENCY": &c.Concurrency, "TIMEOUT_SECS": &c.Timeout, "WEBP_QUALITY": &c.Quality, "IDLE_TTL_SECS": &c.IdleTTL, "CACHE_MAX_MB": &c.CacheMaxMB} {
+	qualityKey := "WEBP_QUALITY"
+	if _, ok := os.LookupEnv("SUWAYOMI_GO_UPSCALE_QUALITY"); ok {
+		qualityKey = "QUALITY"
+	}
+	for key, target := range map[string]*int{"SCALE": &c.Scale, "NOISE": &c.Noise, "MAX_WIDTH": &c.MaxWidth, "MAX_PIXELS": &c.MaxPixels, "CONCURRENCY": &c.Concurrency, "TIMEOUT_SECS": &c.Timeout, qualityKey: &c.Quality, "IDLE_TTL_SECS": &c.IdleTTL, "CACHE_MAX_MB": &c.CacheMaxMB} {
 		if v, ok := os.LookupEnv("SUWAYOMI_GO_UPSCALE_" + key); ok {
 			n, e := strconv.Atoi(v)
 			if e != nil {

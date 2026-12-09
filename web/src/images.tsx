@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useCallback,useEffect,useState} from 'react';
 import {BookImage} from 'lucide-react';
 import {authorized,session} from './api';
 
@@ -122,6 +122,7 @@ export function useImage(path:string|undefined,abortable=false) {
   const key=path?imageKey(path):undefined;
   const [state,setState]=useState<{key?:string;image?:ImageEntry;failed?:string}>(()=>({key,image:peekImage(path)}));
   const [retry, setRetry]=useState(0);
+  const retryImage=useCallback(()=>{setState({});setRetry(n=>n+1);},[]);
   useEffect(()=>{
     if(!path||!key){setState({});return;}
     const controller=abortable?new AbortController():undefined;
@@ -132,7 +133,7 @@ export function useImage(path:string|undefined,abortable=false) {
     },error=>{if(active)setState({key,failed:error instanceof Error?error.message:'网络异常'});});
     return ()=>{active=false;controller?.abort();if(obtained)release(obtained);};
   },[key,path,retry,abortable]);
-  return {...(key&&state.key===key?state:{image:peekImage(path)}),retry:()=>{setState({});setRetry(n=>n+1);}};
+  return {...(key&&state.key===key?state:{image:peekImage(path)}),retry:retryImage};
 }
 
 export function Cover({path, name='',className=''}:{path?:string;name?:string;className?:string}) {

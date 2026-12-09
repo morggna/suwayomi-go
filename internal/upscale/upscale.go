@@ -42,7 +42,7 @@ type Settings struct {
 }
 
 func Defaults() Settings {
-	return Settings{true, "/usr/local/bin/suwayomi-upscale-worker", "/usr/local/share/suwayomi-upscale", 2, 1, 1800, 6000000, 3, 25, 8, 92, 300, 10240}
+	return Settings{true, "/usr/local/bin/suwayomi-upscale-worker", "/usr/local/share/suwayomi-upscale", 2, 1, 1800, 6000000, 3, 25, 8, 84, 300, 10240}
 }
 
 func (s Settings) Validate() error {
