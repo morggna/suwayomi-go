@@ -1,26 +1,82 @@
 type Session = { accessToken: string; refreshToken: string; username: string };
-export let session: Session | null = null;
-try { session = JSON.parse(sessionStorage.getItem('suwayomi.session') || 'null'); } catch { /* malformed storage */ }
-export function setSession(value: Session | null) {
+const sessionKey = 'suwayomi.session';
+const migrationKey = `${sessionKey}.migrated`;
+
+function parseSession(raw: string | null): Session | null {
+  try {
+    const value = JSON.parse(raw ?? 'null');
+    if (typeof value?.accessToken === 'string' && typeof value.refreshToken === 'string' &&
+        typeof value.username === 'string') return value;
+  } catch { /* malformed storage */ }
+  return null;
+}
+
+function restoreSession(): Session | null {
+  try {
+    const stored = localStorage.getItem(sessionKey);
+    const legacy = stored === null && localStorage.getItem(migrationKey) === null
+      ? parseSession(sessionStorage.getItem(sessionKey)) : null;
+    if (legacy) {
+      localStorage.setItem(sessionKey, JSON.stringify(legacy));
+      localStorage.setItem(migrationKey, '1');
+    }
+    sessionStorage.removeItem(sessionKey);
+    return legacy ?? parseSession(stored);
+  } catch { return null; }
+}
+
+export let session = restoreSession();
+
+function publishSession(value: Session | null) {
   session = value;
-  if (value) sessionStorage.setItem('suwayomi.session', JSON.stringify(value));
-  else sessionStorage.removeItem('suwayomi.session');
   window.dispatchEvent(new Event('sessionchange'));
+}
+
+export function setSession(value: Session | null) {
+  try {
+    // Keep old tabs' legacy entries from reviving a logged-out session.
+    localStorage.setItem(migrationKey, '1');
+    if (value) localStorage.setItem(sessionKey, JSON.stringify(value));
+    else localStorage.removeItem(sessionKey);
+  } catch { /* the live tab can still use the session */ }
+  publishSession(value);
+}
+
+window.addEventListener('storage', event => {
+  if (event.storageArea === localStorage && (event.key === sessionKey || event.key === null)) {
+    publishSession(parseSession(localStorage.getItem(sessionKey)));
+  }
+});
+
+function stillCurrent(old: Session) {
+  if (session !== old) return false;
+  try {
+    if (localStorage.getItem(migrationKey) === null) return true;
+    const stored = parseSession(localStorage.getItem(sessionKey));
+    if (stored?.accessToken === old.accessToken && stored.refreshToken === old.refreshToken &&
+        stored.username === old.username) return true;
+    publishSession(stored);
+    return false;
+  } catch { return true; }
+}
+
+function sameLogin(old: Session) {
+  return session?.username === old.username && session.refreshToken === old.refreshToken;
 }
 function post(query: string, variables: object = {}): RequestInit {
   return { method: 'POST', redirect: 'error', headers: {'Content-Type':'application/json'}, body: JSON.stringify({query,variables}) };
 }
 let refreshing: Promise<boolean> | undefined;
 function renew(old: Session) {
-  if (session !== old) return Promise.resolve(!!session);
+  if (!stillCurrent(old)) return Promise.resolve(sameLogin(old));
   return refreshing ??= (async () => {
     try {
       const response = await fetch('/api/graphql', post('mutation($input:RefreshTokenInput!){refreshToken(input:$input){accessToken}}', {input:{refreshToken:old.refreshToken}}));
-      if (session !== old) return !!session;
+      if (!stillCurrent(old)) return sameLogin(old);
       if (response.status === 401) {setSession(null);return false;}
       if (!response.ok) return false;
       const {data,errors} = await response.json();
-      if (session !== old) return !!session;
+      if (!stillCurrent(old)) return sameLogin(old);
       if (data?.refreshToken?.accessToken) {setSession({...old, accessToken:data.refreshToken.accessToken}); return true;}
       if (errors?.some((e: {extensions?: {code: string}}) => e.extensions?.code === 'UNAUTHENTICATED')) setSession(null);
     } catch { return false; }
@@ -36,7 +92,7 @@ export async function authorized(url: string, init: RequestInit = {}) {
   if (!url.startsWith('/api/') || url.startsWith('//')) throw Error('无效的服务地址');
   const old = session;
   let response = await send(url,init,old?.accessToken);
-  if (response.status===401 && old && await renew(old)) response=await send(url,init,session?.accessToken);
+  if (response.status===401 && old && await renew(old) && sameLogin(old)) response=await send(url,init,session?.accessToken);
   return response;
 }
 export async function gql<T>(query: string, vars: object = {}, signal?: AbortSignal): Promise<T> {
@@ -44,7 +100,7 @@ export async function gql<T>(query: string, vars: object = {}, signal?: AbortSig
   const init={...post(query,vars),signal};
   let response=await authorized('/api/graphql',init);
   let body=await response.json();
-  if (old && body.errors?.some((e: {message:string;extensions?:{code:string}})=>e.extensions?.code==='UNAUTHENTICATED'||e.message==='Unauthorized') && await renew(old)) {
+  if (old && body.errors?.some((e: {message:string;extensions?:{code:string}})=>e.extensions?.code==='UNAUTHENTICATED'||e.message==='Unauthorized') && await renew(old) && sameLogin(old)) {
     response=await send('/api/graphql',init,session?.accessToken);
     body=await response.json();
   }
