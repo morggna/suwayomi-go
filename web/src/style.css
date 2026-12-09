@@ -19,12 +19,13 @@
 .reader-page { position: relative; }
 .page-frame { display: grid; width: 100%; place-items: center; }
 .reader-scroll.scroll .reader-page:has(.page-frame.measured) { min-height: 0; }
-.reader-scroll.scroll .page-frame.measured { position: relative; aspect-ratio: var(--page-ratio); }
+.reader-scroll .page-frame.measured { position: relative; aspect-ratio: var(--page-ratio); }
 .reader-scroll.scroll.fit-auto .page-frame.measured { width: min(100%, 860px); }
-.reader-scroll.scroll.fit-height .page-frame.measured { width: min(100%, var(--page-width), calc(100dvh * var(--page-ratio))); }
-.reader-scroll.scroll.fit-original .page-frame.measured { width: var(--page-width); }
-.reader-scroll.scroll .page-frame.measured img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.reader-scroll.scroll .page-frame.measured .page-skeleton { position: absolute; inset: 0; width: 100%; min-height: 0; }
+.reader-scroll.paged.fit-auto .page-frame.measured { width: min(100%, calc(100dvh * var(--page-ratio))); }
+.reader-scroll.fit-height .page-frame.measured { width: min(100%, var(--page-width), calc(100dvh * var(--page-ratio))); }
+.reader-scroll.fit-original .page-frame.measured { width: var(--page-width); }
+.reader-scroll .page-frame.measured img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; }
+.reader-scroll .page-frame.measured .page-skeleton { position: absolute; inset: 0; width: 100%; min-height: 0; }
 .page-retry { position: absolute; z-index: 1; }
 .reader-root:has(.reader-scroll.scroll),
 .reader:has(.reader-scroll.scroll),

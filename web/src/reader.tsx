@@ -2,7 +2,7 @@ import {memo,useCallback,useEffect,useRef,useState,type CSSProperties} from 'rea
 import {Link,useParams} from 'react-router-dom';
 import {ArrowLeft,ChevronLeft,ChevronRight,Maximize,Sparkles} from 'lucide-react';
 import {gql,progress,type Chapter} from './api';
-import {useImage} from './images';
+import {peekImage,prefetchImage,useImage} from './images';
 import {detailQuery,readingModes,type DetailData} from './pages';
 import {ErrorBox,useAction} from './main';
 
@@ -16,10 +16,12 @@ function initialFit() {
 export function Reader(){const {id,chapterId}=useParams();return <ChapterReader key={chapterId} mangaId={Number(id)} chapterId={Number(chapterId)}/>;}
 const Page=memo(function Page({path,index,active,preview,enhance,upscale,loaded}:{path:string;index:number;active:boolean;preview:boolean;enhance:boolean;upscale:boolean;loaded:(i:number,status:string)=>void}){
   const [size,setSize]=useState<{width:number;height:number}>();
-  const [enhancedPainted,setEnhancedPainted]=useState(false);
-  const original=useImage(active&&(preview||!!size)?`${path}/raw`:undefined);
-  const enhanced=useImage(active&&upscale&&((enhance&&(!!size||!!original.failed))||enhancedPainted)?path:undefined,true);
-  const displayed=enhanced.image?.status==='skipped'&&original.image?original.image:enhanced.image??original.image;
+  const cachedEnhanced=upscale?peekImage(path):undefined;
+  const enhanced=useImage(active&&upscale&&(enhance||cachedEnhanced?.status==='1')?path:undefined,true);
+  // The image cache only publishes a successful upscale after it has decoded.
+  const readyEnhanced=enhanced.image?.status==='1'?enhanced.image:undefined;
+  const original=useImage(active&&(preview||!!size)&&!readyEnhanced&&cachedEnhanced?.status!=='1'?`${path}/raw`:undefined);
+  const displayed=readyEnhanced??original.image;
   const failed=enhanced.failed||(!displayed&&original.failed);
   useEffect(()=>{
     if(original.image&&(enhanced.failed||enhanced.image?.status==='skipped'))loaded(index,'skipped');
@@ -30,8 +32,7 @@ const Page=memo(function Page({path,index,active,preview,enhance,upscale,loaded}
       {displayed&&<img src={displayed.url} alt={`第 ${index+1} 页`} decoding="async" onLoad={event=>{
         const {naturalWidth,naturalHeight}=event.currentTarget;
         if(naturalWidth&&naturalHeight)setSize(previous=>previous??{width:naturalWidth,height:naturalHeight});
-        if(displayed===enhanced.image&&displayed.status==='1')setEnhancedPainted(true);
-        loaded(index,enhanced.image?.status||displayed.status);
+        loaded(index,enhanced.failed||enhanced.image?.status==='skipped'?'skipped':displayed.status);
       }}/>}
       {!displayed&&!failed&&<div className="page-skeleton skeleton"/>}
     </div>
@@ -78,7 +79,16 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
     for(const child of root.current.querySelectorAll('[data-page]'))observer.observe(child);
     window.addEventListener('scroll',trackVisible,{passive:true});
     return()=>{observer.disconnect();window.removeEventListener('scroll',trackVisible);cancelAnimationFrame(frame);};
-  },[mode,pages,upscale]);
+  },[mode,pages]);
+  useEffect(()=>{
+    if(mode==='webtoon')return;
+    const cancel: (()=>void)[]=[];
+    for(const path of pages.slice(index+1,index+3)){
+      if(upscale)cancel.push(prefetchImage(path,true));
+      if(!upscale||peekImage(path)?.status!=='1')cancel.push(prefetchImage(`${path}/raw`));
+    }
+    return ()=>cancel.forEach(abort=>abort());
+  },[mode,pages,index,upscale]);
   const currentStatus=loaded[index];
   useEffect(()=>{
     if(!pages.length||currentStatus===undefined)return;
@@ -87,7 +97,7 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
   },[chapterId,index,pages.length,currentStatus]);
   function go(i:number){const next=Math.max(0,Math.min(i,pages.length-1));setIndex(next);if(mode==='webtoon')root.current?.querySelector(`[data-page="${next}"]`)?.scrollIntoView({block:'start'});}
   function switchMode(value:string){jump.current=index;restore.current=true;localStorage.setItem('readingMode',value);setMode(value);}
-  function toggleUpscale(){jump.current=index;restore.current=true;setLoaded({});localStorage.setItem('readerUpscale',upscale?'0':'1');setUpscale(x=>!x);}
+  function toggleUpscale(){setLoaded({});localStorage.setItem('readerUpscale',upscale?'0':'1');setUpscale(x=>!x);}
   function fullscreen(){void act(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();});}
   useEffect(()=>{
     const handle=(e:KeyboardEvent)=>{

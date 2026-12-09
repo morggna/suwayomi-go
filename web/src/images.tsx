@@ -4,8 +4,21 @@ import {authorized,session} from './api';
 
 type ImageEntry={url:string;status:string;size:number;references:number;key:string};
 const cache=new Map<string,ImageEntry>();
-const pending=new Map<string,Promise<ImageEntry>>();
+type ImageJob={result:Promise<ImageEntry>;controller:AbortController;users:number;keepAlive:boolean};
+const pending=new Map<string,ImageJob>();
 let total=0;
+
+function imageKey(path:string) {return `${session?.username || ''}:${path}`;}
+
+export function peekImage(path:string|undefined):ImageEntry|undefined {
+  return path?cache.get(imageKey(path)):undefined;
+}
+
+export function decodeUrl(url:string):Promise<void> {
+  const image=new Image();
+  image.src=url;
+  return image.decode();
+}
 async function fetchImage(path:string,signal?:AbortSignal):Promise<Response> {
   for (let attempt=0; attempt<2; attempt++) {
     signal?.throwIfAborted();
@@ -33,33 +46,67 @@ function prune() {
   }
 }
 window.addEventListener('sessionchange',()=>{
-  if (!session) for (const item of cache.values()) { if (!item.references) dispose(item); }
+  if (session)return;
+  for(const job of pending.values())job.controller.abort();
+  pending.clear();
+  for(const item of cache.values())if(!item.references)dispose(item);
 });
 async function acquire(key:string,path:string,signal?:AbortSignal) {
   let item=cache.get(key);
   if (!item) {
-    const download=async()=>{
-      const r=await fetchImage(path,signal);
-      if (!r.headers.get('Content-Type')?.startsWith('image/')) throw Error('无效图片');
-      const blob=await r.blob();
-      signal?.throwIfAborted();
-      if(blob.size>30*1024*1024) throw Error('图片超过大小限制');
-      const existing=cache.get(key);
-      if(existing)return existing;
-      const value={key,url:URL.createObjectURL(blob),status:r.headers.get('X-Suwayomi-Upscaled')||'',size:blob.size,references:0};
-      if(value.status!=='skipped'){cache.set(key,value);total+=value.size;}
-      return value;
-    };
-    let job=signal?download():pending.get(key);
-    if (!job) {
-      job=download().finally(()=>pending.delete(key));
+    let job=pending.get(key);
+    if (!job || job.controller.signal.aborted) {
+      const controller=new AbortController();
+      const result=(async()=>{
+        const response=await fetchImage(path,controller.signal);
+        if (!response.headers.get('Content-Type')?.startsWith('image/')) throw Error('无效图片');
+        const blob=await response.blob();
+        controller.signal.throwIfAborted();
+        if(blob.size>30*1024*1024) throw Error('图片超过大小限制');
+        const url=URL.createObjectURL(blob);
+        const status=response.headers.get('X-Suwayomi-Upscaled')||'';
+        try {
+          if(status==='1')await decodeUrl(url);
+          controller.signal.throwIfAborted();
+        } catch(error) {
+          URL.revokeObjectURL(url);
+          throw error;
+        }
+        const image={key,url,status,size:blob.size,references:0};
+        if(status!=='skipped'){cache.set(key,image);total+=image.size;}
+        return image;
+      })().finally(()=>{
+        if(pending.get(key)?.controller===controller)pending.delete(key);
+      });
+      job={result,controller,users:0,keepAlive:false};
       pending.set(key,job);
     }
-    item=await job;
+    const shared=job;
+    shared.users++;
+    if(!signal)shared.keepAlive=true;
+    function cancel() {
+      shared.users--;
+      // A page can subscribe to its in-flight prefetch in the same effect flush.
+      queueMicrotask(()=>{
+        if(shared.users===0&&!shared.keepAlive)shared.controller.abort();
+      });
+    }
+    signal?.addEventListener('abort',cancel,{once:true});
+    try {item=await shared.result;}
+    finally {
+      signal?.removeEventListener('abort',cancel);
+      if(!signal?.aborted)shared.users--;
+    }
   }
   item.references++;
   if(item.status!=='skipped'){cache.delete(key);cache.set(key,item);prune();}
   return item;
+}
+
+export function prefetchImage(path:string,abortable=false):()=>void {
+  const controller=abortable?new AbortController():undefined;
+  void acquire(imageKey(path),path,controller?.signal).then(release,()=>{});
+  return ()=>controller?.abort();
 }
 function release(item:ImageEntry) {
   item.references--;
@@ -70,19 +117,20 @@ function release(item:ImageEntry) {
 }
 
 export function useImage(path:string|undefined,abortable=false) {
-  const [state,setState]=useState<{path?:string;image?:ImageEntry;failed?:string}>({});
+  const key=path?imageKey(path):undefined;
+  const [state,setState]=useState<{key?:string;image?:ImageEntry;failed?:string}>(()=>({key,image:peekImage(path)}));
   const [retry, setRetry]=useState(0);
   useEffect(()=>{
-    if(!path) return;
+    if(!path||!key){setState({});return;}
     const controller=abortable?new AbortController():undefined;
     let active=true, obtained:ImageEntry|undefined;
-    acquire(`${session?.username || ''}:${path}`,path,controller?.signal).then(item=>{
+    acquire(key,path,controller?.signal).then(item=>{
       if (!active) {release(item);return;}
-      obtained=item;setState({path,image:item});
-    },error=>{if(active)setState({path,failed:error instanceof Error?error.message:'网络异常'});});
+      obtained=item;setState({key,image:item});
+    },error=>{if(active)setState({key,failed:error instanceof Error?error.message:'网络异常'});});
     return ()=>{active=false;controller?.abort();if(obtained)release(obtained);};
-  },[path,retry,abortable]);
-  return {...(state.path===path?state:{}),retry:()=>{setState({});setRetry(n=>n+1);}};
+  },[key,path,retry,abortable]);
+  return {...(key&&state.key===key?state:{image:peekImage(path)}),retry:()=>{setState({});setRetry(n=>n+1);}};
 }
 
 export function Cover({path, name='',className=''}:{path?:string;name?:string;className?:string}) {
