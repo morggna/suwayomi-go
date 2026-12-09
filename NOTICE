@@ -30,6 +30,7 @@ components and assets retain their own terms.
   tree and at /usr/share/licenses/suwayomi-go/publicsuffix-LICENSE.txt in the images.
 
 See each upstream project for copyright and licensing notices.
-The bundled book icons were generated for this export and are covered by this
-project's license. They do not reproduce third-party logos. Container builds
-include dependency license files under /usr/share/licenses/suwayomi-go.
+The bundled source book icons and the Suwayomi Go app icon and favicon were
+freshly authored for this project and are covered by its license. They do not
+reproduce upstream SVG or PNG logo files. Container builds include dependency
+license files under /usr/share/licenses/suwayomi-go.

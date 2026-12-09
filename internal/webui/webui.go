@@ -38,6 +38,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	dist, _ := fs.Sub(web.Files, "dist")
 	index, _ := fs.ReadFile(dist, "index.html")
 	assets := http.FileServerFS(dist)
+	mux.Handle("GET /favicon.svg", assets)
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
 		if st, err := fs.Stat(dist, strings.TrimPrefix(r.URL.Path, "/")); err != nil || st.IsDir() {
 			http.NotFound(w, r)
