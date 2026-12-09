@@ -1,0 +1,35 @@
+Suwayomi Go
+
+This independent project implements compatibility with the Suwayomi API.
+Suwayomi and the names of third-party sources identify their
+respective projects and services. Their inclusion does not imply endorsement.
+
+The Apache License 2.0 applies to this project's original code. Third-party
+components and assets retain their own terms.
+
+- Suwayomi-Server and its API: https://github.com/Suwayomi/Suwayomi-Server
+- Keiyoushi extensions-source and Tachiyomi extension definitions (Apache-2.0):
+  https://github.com/keiyoushi/extensions-source
+  The adapters in internal/source/ implement site protocols informed by these
+  extension definitions and publicly observable site endpoints. They were
+  rewritten or adapted in Go for this project.
+- Real-ESRGAN-ncnn-vulkan and AnimeVideo model: https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan
+  Model distribution: https://github.com/xinntao/Real-ESRGAN
+- ncnn: https://github.com/Tencent/ncnn
+- libwebp: https://chromium.googlesource.com/webm/libwebp/
+- stb: https://github.com/nothings/stb
+- React: https://github.com/facebook/react
+- React Router: https://github.com/remix-run/react-router
+- Vite: https://github.com/vitejs/vite
+- Lucide: https://github.com/lucide-icons/lucide
+- modernc.org/sqlite: https://gitlab.com/cznic/sqlite
+- Public Suffix List (MPL-2.0), embedded via golang.org/x/net/publicsuffix.
+  Source revision: https://github.com/publicsuffix/list/tree/2c960dac3d39ba521eb5db9da192968f5be0aded
+  License: https://github.com/publicsuffix/list/blob/2c960dac3d39ba521eb5db9da192968f5be0aded/LICENSE
+  A copy is included at third_party/publicsuffix-LICENSE.txt in the source
+  tree and at /usr/share/licenses/suwayomi-go/publicsuffix-LICENSE.txt in the images.
+
+See each upstream project for copyright and licensing notices.
+The bundled book icons were generated for this export and are covered by this
+project's license. They do not reproduce third-party logos. Container builds
+include dependency license files under /usr/share/licenses/suwayomi-go.

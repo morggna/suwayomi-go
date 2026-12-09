@@ -1,0 +1,3 @@
+# Preserve unified-diff context markers and the upstream license verbatim.
+resident/cancel.patch whitespace=-blank-at-eol
+third_party/publicsuffix-LICENSE.txt whitespace=-blank-at-eol

@@ -1,0 +1,42 @@
+--- a/realesrgan.h
++++ b/realesrgan.h
+@@ -4,3 +4,4 @@
+ #define REALESRGAN_H
+ 
++#include <functional>
+ #include <string>
+@@ -24,3 +25,3 @@
+ 
+-    int process(const ncnn::Mat& inimage, ncnn::Mat& outimage) const;
++    int process(const ncnn::Mat& inimage, ncnn::Mat& outimage, const std::function<bool()>& canceled = {}) const;
+ 
+--- a/realesrgan.cpp
++++ b/realesrgan.cpp
+@@ -204,3 +204,3 @@
+ 
+-int RealESRGAN::process(const ncnn::Mat& inimage, ncnn::Mat& outimage) const
++int RealESRGAN::process(const ncnn::Mat& inimage, ncnn::Mat& outimage, const std::function<bool()>& canceled) const
+ {
+@@ -231,3 +231,3 @@
+     //#pragma omp parallel for num_threads(2)
+-    for (int yi = 0; yi < ytiles; yi++)
++    for (int yi = 0; yi < ytiles && !(canceled && canceled()); yi++)
+     {
+@@ -290,3 +290,3 @@
+ 
+-        for (int xi = 0; xi < xtiles; xi++)
++        for (int xi = 0; xi < xtiles && !(canceled && canceled()); xi++)
+         {
+@@ -553,5 +553,5 @@
+-            fprintf(stderr, "%.2f%%\n", (float)(yi * xtiles + xi) / (ytiles * xtiles) * 100);
+         }
+ 
++        if (canceled && canceled()) break;
+         // download
+         {
+@@ -591,4 +591,4 @@
+     net.vulkan_device()->reclaim_staging_allocator(staging_vkallocator);
+ 
+-    return 0;
++    return canceled && canceled() ? -1 : 0;
+ }

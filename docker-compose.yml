@@ -1,0 +1,23 @@
+name: suwayomi-go
+services:
+  suwayomi-go:
+    build:
+      context: .
+      target: lite
+    image: suwayomi-go:lite
+    restart: unless-stopped
+    environment:
+      SUWAYOMI_GO_AUTH_MODE: ${SUWAYOMI_GO_AUTH_MODE:-NONE}
+      SUWAYOMI_GO_AUTH_USERNAME: ${SUWAYOMI_GO_AUTH_USERNAME:-}
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${SUWAYOMI_BIND_IP:-127.0.0.1}:${SUWAYOMI_HOST_PORT:-4567}:4567"
+    volumes:
+      - data:/data
+      - mangas:/downloads/mangas
+
+volumes:
+  data:
+  mangas:

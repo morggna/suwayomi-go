@@ -1,0 +1,92 @@
+scalar LongString
+scalar Cursor
+enum OrderDirection { ASC DESC }
+enum OrderField { ID ORDER FETCHED_AT LAST_READ_AT SOURCE_ORDER }
+enum SourceMode { POPULAR LATEST SEARCH }
+input Ordering { by: OrderField!, byType: OrderDirection }
+input MangaCondition { id: Int, inLibrary: Boolean, sourceId: LongString }
+input ChapterCondition { id: Int, mangaId: Int, isDownloaded: Boolean, isRead: Boolean, inLibrary: Boolean }
+input BoolFilter { equalTo: Boolean }
+input IntFilter { equalTo: Int, greaterThan: Int }
+input LongFilter { equalTo: LongString, greaterThan: LongString, isNull: Boolean, notEqualToAll: [LongString!] }
+input ChapterFilter { and: [ChapterFilter!], or: [ChapterFilter!], id: IntFilter, mangaId: IntFilter, inLibrary: BoolFilter, isDownloaded: BoolFilter, isRead: BoolFilter, lastReadAt: LongFilter, lastPageRead: IntFilter }
+input LoginInput { username: String!, password: String! }
+input RefreshTokenInput { refreshToken: String! }
+input FetchSourceMangaInput { source: LongString!, page: Int!, type: SourceMode!, query: String }
+input FetchMangaAndChaptersInput { id: Int!, fetchManga: Boolean, fetchChapters: Boolean }
+input FetchChapterPagesInput { chapterId: Int! }
+input MangaPatch { inLibrary: Boolean }
+input UpdateMangaInput { id: Int!, patch: MangaPatch! }
+input CategoryPatch { addToCategories: [Int!], removeFromCategories: [Int!] }
+input UpdateMangaCategoriesInput { id: Int!, patch: CategoryPatch! }
+input ChapterPatch { lastPageRead: Int, isRead: Boolean }
+input UpdateChapterInput { id: Int!, patch: ChapterPatch! }
+input EnqueueChapterDownloadsInput { ids: [Int!]! }
+input StartDownloaderInput { clientMutationId: String }
+input StopDownloaderInput { clientMutationId: String }
+input CreateCategoryInput { name: String! }
+input DeleteCategoryInput { id: Int! }
+input UpdateCategoryInput { id: Int!, name: String! }
+input FetchExtensionsInput { clientMutationId: String }
+input ExtensionPatch { install: Boolean, uninstall: Boolean, update: Boolean }
+input UpdateExtensionInput { id: String!, patch: ExtensionPatch! }
+input AddExtensionStoreInput { indexUrl: String! }
+input RemoveExtensionStoreInput { indexUrl: String! }
+
+type PageInfo { endCursor: Cursor, startCursor: Cursor, hasNextPage: Boolean!, hasPreviousPage: Boolean! }
+type Category { id: Int!, name: String!, order: Int!, default: Boolean!, isDefaultCategory: Boolean!, mangas(first: Int, after: Cursor): MangaConnection! }
+type Manga { id: Int!, sourceId: LongString!, url: String!, title: String!, thumbnailUrl: String!, thumbnailUrlLastFetched: LongString!, initialized: Boolean!, inLibrary: Boolean!, author: String, artist: String, description: String, genre: [String!]!, status: String!, unreadCount: Int!, downloadedCount: Int!, source: Source, categories: CategoryConnection!, lastReadChapter: Chapter, firstUnreadChapter: Chapter, chapters(first: Int, after: Cursor, order: [Ordering!]): ChapterConnection! }
+type Chapter { id: Int!, mangaId: Int!, manga: Manga!, url: String!, name: String!, chapterNumber: Float!, scanlator: String, sourceOrder: Int!, uploadDate: LongString!, fetchedAt: LongString!, lastReadAt: LongString!, lastPageRead: Int!, pageCount: Int!, isRead: Boolean!, isDownloaded: Boolean! }
+type Source { id: LongString!, name: String!, displayName: String!, lang: String!, iconUrl: String!, isConfigurable: Boolean!, supportsLatest: Boolean!, extension: Extension }
+type Extension { id: String!, pkgName: String!, name: String!, lang: String!, versionName: String!, versionCodeLong: LongString!, iconUrl: String!, isInstalled: Boolean!, hasUpdate: Boolean!, isObsolete: Boolean!, isNsfw: Boolean!, repo: String }
+type CategoryConnection { nodes: [Category!]!, totalCount: Int!, pageInfo: PageInfo! }
+type MangaConnection { nodes: [Manga!]!, totalCount: Int!, pageInfo: PageInfo! }
+type ChapterConnection { nodes: [Chapter!]!, totalCount: Int!, pageInfo: PageInfo! }
+type SourceConnection { nodes: [Source!]!, totalCount: Int!, pageInfo: PageInfo! }
+type ExtensionConnection { nodes: [Extension!]!, totalCount: Int!, pageInfo: PageInfo! }
+type Settings { extensionRepos: [String!]! }
+type AuthPayload { accessToken: String!, refreshToken: String }
+type SourcePage { mangas: [Manga!]!, hasNextPage: Boolean! }
+type MangaPayload { manga: Manga! }
+type ChapterPayload { chapter: Chapter! }
+type PagesPayload { chapter: Chapter!, pages: [String!]! }
+type DownloadEntry { state: String!, chapter: Chapter!, error: String }
+type DownloadStatus { state: String!, queue: [DownloadEntry!]! }
+type DownloadPayload { downloadStatus: DownloadStatus! }
+type CategoryPayload { id: Int! }
+type CatalogPayload { extensions: [Extension!]! }
+type ExtensionPayload { extension: Extension }
+type StorePayload { extensionStore: ExtensionStore }
+type ExtensionStore { indexUrl: String! }
+type Query {
+ categories(first: Int, after: Cursor, offset: Int, order: [Ordering!]): CategoryConnection!
+ mangas(first: Int, after: Cursor, offset: Int, condition: MangaCondition, order: [Ordering!]): MangaConnection!
+ manga(id: Int!): Manga
+ chapters(first: Int, after: Cursor, offset: Int, filter: ChapterFilter, condition: ChapterCondition, order: [Ordering!]): ChapterConnection!
+ chapter(id: Int!): Chapter
+ sources(first: Int, after: Cursor): SourceConnection!
+ source(id: LongString!): Source
+ settings: Settings!
+ extensions(first: Int, after: Cursor): ExtensionConnection!
+ downloadStatus: DownloadStatus!
+}
+type Mutation {
+ login(input: LoginInput!): AuthPayload
+ refreshToken(input: RefreshTokenInput!): AuthPayload
+ fetchSourceManga(input: FetchSourceMangaInput!): SourcePage
+ fetchMangaAndChapters(input: FetchMangaAndChaptersInput!): MangaPayload
+ fetchChapterPages(input: FetchChapterPagesInput!): PagesPayload
+ updateManga(input: UpdateMangaInput!): MangaPayload
+ updateMangaCategories(input: UpdateMangaCategoriesInput!): MangaPayload
+ updateChapter(input: UpdateChapterInput!): ChapterPayload
+ enqueueChapterDownloads(input: EnqueueChapterDownloadsInput!): DownloadPayload
+ startDownloader(input: StartDownloaderInput!): DownloadPayload
+ stopDownloader(input: StopDownloaderInput!): DownloadPayload
+ createCategory(input: CreateCategoryInput!): CategoryPayload
+ updateCategory(input: UpdateCategoryInput!): CategoryPayload
+ deleteCategory(input: DeleteCategoryInput!): CategoryPayload
+ fetchExtensions(input: FetchExtensionsInput!): CatalogPayload
+ updateExtension(input: UpdateExtensionInput!): ExtensionPayload
+ addExtensionStore(input: AddExtensionStoreInput!): StorePayload
+ removeExtensionStore(input: RemoveExtensionStoreInput!): StorePayload
+}

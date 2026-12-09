@@ -1,0 +1,11 @@
+services:
+  suwayomi-go:
+    build:
+      target: vulkan
+    image: suwayomi-go:vulkan
+    environment:
+      SUWAYOMI_GO_UPSCALE_ENABLED: "true"
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "${SUWAYOMI_RENDER_GID:?Set SUWAYOMI_RENDER_GID to the render device group ID}"
