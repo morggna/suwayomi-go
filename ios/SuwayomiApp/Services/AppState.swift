@@ -18,6 +18,12 @@ final class AppState: ObservableObject {
     let images = ImagePipeline()
     private var readingProgress: [Int: ProgressEntry] = [:]
     private var progressWrite: Task<Void, Never>?
+    private let progressDisk = DispatchQueue(label: "com.example.suwayomigo.progress-disk", qos: .utility)
+    private var pendingProgressSave: Task<Void, Never>?
+    private var progressNeedsSave = false
+    private var progressSession = UUID()
+    private var readingActive = false
+    private var metadataRefreshDeferred = false
     private var metadataRefresh: Task<Void, Never>?
     private var progressDiskWritable = false
     private var acknowledgedProgress: [Int: ProgressEntry] = [:]
@@ -25,7 +31,7 @@ final class AppState: ObservableObject {
     private var shelfRequest = UUID()
     private var sourceRequest = UUID()
 
-    private struct ProgressEntry: Codable {
+    private struct ProgressEntry: Codable, Sendable {
         var page: Int?
         var read: Bool?
         var chapter: Chapter?
@@ -100,6 +106,11 @@ final class AppState: ObservableObject {
     }
 
     func expire() {
+        saveProgressNow()
+        progressSession = UUID()
+        readingActive = false
+        metadataRefreshDeferred = false
+        progressNeedsSave = false
         shelfRequest = UUID()
         sourceRequest = UUID()
         sources = []
@@ -118,22 +129,32 @@ final class AppState: ObservableObject {
         library = nil
     }
 
+    func setReadingActive(_ active: Bool) {
+        guard readingActive != active else { return }
+        readingActive = active
+        if !active {
+            publishLocalHistory()
+            saveProgressNow()
+            if metadataRefreshDeferred { scheduleMetadataRefresh() }
+        }
+    }
+
     func queueProgress(chapter: Chapter, page: Int, read: Bool, manga: ShelfTitle?) {
         var snapshot = chapter
         snapshot.manga = manga ?? chapter.manga
         let prior = readingProgress[chapter.id]?.read
         let becameRead = read && applyProgress(chapter).isRead != true
-        if becameRead, let id = snapshot.manga?.id {
+        if becameRead, !readingActive, let id = snapshot.manga?.id {
             adjustUnread(manga: id, by: -1)
         }
         readingProgress[chapter.id] = ProgressEntry(page: page, read: becameRead ? true : prior, chapter: snapshot, date: .now)
-        persistProgress()
+        persistProgress(publishHistory: !readingActive)
     }
 
     func markChapter(_ chapter: Chapter, manga: Manga, read: Bool) {
         var snapshot = chapter
         snapshot.manga = ShelfTitle(id: manga.id, title: manga.title, thumbnailUrl: manga.thumbnailUrl, thumbnailUrlLastFetched: manga.thumbnailUrlLastFetched)
-        if (applyProgress(chapter).isRead == true) != read { adjustUnread(manga: manga.id, by: read ? -1 : 1) }
+        if !readingActive, (applyProgress(chapter).isRead == true) != read { adjustUnread(manga: manga.id, by: read ? -1 : 1) }
         let previous = readingProgress[chapter.id]
         readingProgress[chapter.id] = ProgressEntry(page: previous?.page, read: read, chapter: snapshot, date: previous?.date)
         persistProgress()
@@ -178,6 +199,7 @@ final class AppState: ObservableObject {
     }
 
     func flushProgress() {
+        saveProgressNow()
         guard progressWrite == nil, !readingProgress.isEmpty else { return }
         progressWrite = Task {
             defer { if !Task.isCancelled { progressWrite = nil } }
@@ -222,10 +244,19 @@ final class AppState: ObservableObject {
     }
 
     func scheduleMetadataRefresh() {
+        if readingActive {
+            metadataRefreshDeferred = true
+            return
+        }
+        metadataRefreshDeferred = false
         metadataRefresh?.cancel()
         metadataRefresh = Task {
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
+            if readingActive {
+                metadataRefreshDeferred = true
+                return
+            }
             progressRevision = UUID()
             await reloadLibrary()
         }
@@ -290,7 +321,7 @@ final class AppState: ObservableObject {
         URL.applicationSupportDirectory.appendingPathComponent(cacheURL(user).deletingPathExtension().lastPathComponent + "-progress.json")
     }
 
-    private func persistProgress() {
+    private func publishLocalHistory() {
         let entries = acknowledgedProgress.merging(readingProgress) { confirmed, pending in
             pending.date == nil && confirmed.date != nil ? confirmed : pending
         }
@@ -298,25 +329,56 @@ final class AppState: ObservableObject {
             guard entry.date != nil, let chapter = entry.chapter else { return nil }
             return applyProgress(chapter)
         }
-        guard progressDiskWritable, let username else { return }
-        do {
-            let url = progressURL(username)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(readingProgress).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch { report(error) }
+    }
+
+    private func persistProgress(publishHistory: Bool = true) {
+        if publishHistory && !readingActive { publishLocalHistory() }
+        progressNeedsSave = true
+        guard progressDiskWritable else { return }
+        pendingProgressSave?.cancel()
+        pendingProgressSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.saveProgressNow()
+        }
+    }
+
+    private func saveProgressNow() {
+        pendingProgressSave?.cancel()
+        pendingProgressSave = nil
+        guard progressNeedsSave, progressDiskWritable, let username else { return }
+        progressNeedsSave = false
+        let url = progressURL(username)
+        let entries = readingProgress
+        let session = progressSession
+        progressDisk.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(entries).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self, self.progressSession == session else { return }
+                    self.progressNeedsSave = true
+                    self.report(error)
+                }
+            }
+        }
     }
 
     private func restoreLibrary(_ username: String) async {
         let shelf = cacheURL(username), progress = progressURL(username)
-        let cached = await Task.detached(priority: .utility) {
-            let library = (try? Data(contentsOf: shelf)).flatMap { try? JSONDecoder().decode(Library.self, from: $0) }
-            let entries: Result<[Int: ProgressEntry], Error>
-            do { entries = .success(try JSONDecoder().decode([Int: ProgressEntry].self, from: Data(contentsOf: progress))) }
-            catch let error as CocoaError where error.code == .fileReadNoSuchFile { entries = .success([:]) }
-            catch { entries = .failure(error) }
-            return (library, entries)
-        }.value
-        guard self.username == username else { return }
+        let session = progressSession
+        let cached: (Library?, Result<[Int: ProgressEntry], Error>) = await withCheckedContinuation { continuation in
+            progressDisk.async {
+                let library = (try? Data(contentsOf: shelf)).flatMap { try? JSONDecoder().decode(Library.self, from: $0) }
+                let entries: Result<[Int: ProgressEntry], Error>
+                do { entries = .success(try JSONDecoder().decode([Int: ProgressEntry].self, from: Data(contentsOf: progress))) }
+                catch let error as CocoaError where error.code == .fileReadNoSuchFile { entries = .success([:]) }
+                catch { entries = .failure(error) }
+                continuation.resume(returning: (library, entries))
+            }
+        }
+        guard self.username == username, progressSession == session else { return }
         if library == nil { library = cached.0 }
         switch cached.1 {
         case .success(let entries):

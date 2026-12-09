@@ -11,7 +11,7 @@ struct Credentials: Codable {
 enum KeychainStore {
     private static let key: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "com.example.suwayomigo.session",
+        kSecAttrService as String: "\(Bundle.main.bundleIdentifier ?? "com.example.suwayomigo").session",
         kSecAttrAccount as String: "graphql"
     ]
 
@@ -25,7 +25,12 @@ enum KeychainStore {
         guard status == errSecSuccess, let data = result as? Data else {
             throw ServerError.message("无法读取系统钥匙串（\(status)）。")
         }
-        return try JSONDecoder().decode(Credentials.self, from: data)
+        do {
+            return try JSONDecoder().decode(Credentials.self, from: data)
+        } catch is DecodingError {
+            try? delete()
+            return nil
+        }
     }
 
     static func save(_ value: Credentials) throws {

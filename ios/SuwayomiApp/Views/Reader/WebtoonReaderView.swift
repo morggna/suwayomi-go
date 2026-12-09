@@ -9,6 +9,7 @@ struct WebtoonReaderView: UIViewControllerRepresentable {
     let hasNext: Bool
     let onPage: (Int) -> Void
     let onImage: (Int, Int) -> Void
+    let onStatus: (Int, Int, EnhanceInfo, Bool) -> Void
     let onToggle: () -> Void
     let onNext: () -> Void
 
@@ -172,6 +173,10 @@ final class WebtoonController: UICollectionViewController, UICollectionViewDataS
             if self.collectionView.indexPathsForVisibleItems.contains(path), self.lastReported == path.item {
                 self.input.onPage(path.item)
             }
+        } status: { [weak self] info, pending in
+            guard let self, self.input.chapterID == chapter,
+                  self.input.source.route == source.route, self.input.source.mode == source.mode else { return }
+            self.input.onStatus(path.item, chapter, info, pending)
         }
         return cell
     }
@@ -262,19 +267,18 @@ final class WebtoonController: UICollectionViewController, UICollectionViewDataS
 
     private func applyHeights() {
         applyingRatios = false
+        guard !collectionView.isDragging, !collectionView.isDecelerating else { return }
         guard !pendingRatios.isEmpty || pendingDefaultRatio != nil else { return }
         let previous = anchor()
-        let scrolling = collectionView.isDragging || collectionView.isDecelerating
-        let changes = scrolling ? pendingRatios.filter { $0.key < (previous?.0 ?? 0) } : pendingRatios
-        let newDefault = scrolling ? nil : pendingDefaultRatio
-        guard !changes.isEmpty || newDefault != nil else { return }
+        let changes = pendingRatios
+        pendingRatios.removeAll(keepingCapacity: true)
+        let newDefault = pendingDefaultRatio
         if let newDefault {
             defaultRatio = newDefault
             pendingDefaultRatio = nil
         }
         for (index, ratio) in changes {
             ratios[index] = ratio
-            pendingRatios[index] = nil
         }
         if let previous, newDefault != nil || changes.keys.contains(where: { $0 < previous.0 }) {
             adjusting = true
@@ -434,7 +438,6 @@ private final class WebtoonCell: UICollectionViewCell {
     private var tiles: [UIImageView] = []
     private let caption = UILabel()
     private let retry = UIButton(type: .system)
-    private let spinner = UIActivityIndicatorView(style: .medium)
     private var reload: (() -> Void)?
     private var task: Task<Void, Never>?
 
@@ -449,7 +452,7 @@ private final class WebtoonCell: UICollectionViewCell {
         caption.numberOfLines = 0
         retry.setTitle("点击重试", for: .normal)
         retry.addAction(UIAction { [weak self] _ in self?.reload?() }, for: .touchUpInside)
-        let status = UIStackView(arrangedSubviews: [spinner, caption, retry])
+        let status = UIStackView(arrangedSubviews: [caption, retry])
         status.axis = .vertical
         status.spacing = 8
         status.translatesAutoresizingMaskIntoConstraints = false
@@ -466,7 +469,10 @@ private final class WebtoonCell: UICollectionViewCell {
         reload = nil
     }
 
-    func cancelLoad() { task?.cancel() }
+    func cancelLoad() {
+        task?.cancel()
+        task = nil
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -479,16 +485,26 @@ private final class WebtoonCell: UICollectionViewCell {
         }
     }
 
-    func load(source: ReaderImages, index: Int, complete: @escaping (ImagePipeline.Frame) -> Void) {
-        task?.cancel()
-        reload = { [weak self] in self?.load(source: source, index: index, complete: complete) }
+    func load(source: ReaderImages, index: Int, complete: @escaping (ImagePipeline.Frame) -> Void,
+              status: @escaping (EnhanceInfo, Bool) -> Void) {
+        cancelLoad()
+        reload = { [weak self] in self?.load(source: source, index: index, complete: complete, status: status) }
         retry.isHidden = true
         let cached = source.memory(index)
-        if let cached { display(cached) }
-        else {
-            tiles.forEach { $0.removeFromSuperview() }; tiles = []
+        if let cached {
+            display(cached)
+            status(cached.enhanceInfo, source.shouldEnhance(cached))
+            complete(cached)
+            guard source.shouldEnhance(cached) else { return }
+        } else {
+            if tiles.count == 1 {
+                tiles[0].image = nil
+                tiles[0].isHidden = true
+            } else {
+                tiles.forEach { $0.removeFromSuperview() }
+                tiles.removeAll()
+            }
             caption.text = "第 \(index + 1) 页 · 加载中…"
-            spinner.startAnimating()
         }
         task = Task { [weak self] in
             do {
@@ -496,14 +512,19 @@ private final class WebtoonCell: UICollectionViewCell {
                 if let cached { frame = cached }
                 else { frame = try await source.load(index) }
                 guard !Task.isCancelled, self != nil else { return }
-                if cached == nil { self?.display(frame) }
-                complete(frame)
-                if !frame.isEnhanced, let enhanced = await source.enhance(frame, index: index), enhanced !== frame, !Task.isCancelled {
-                    self?.display(enhanced)
+                if cached == nil {
+                    self?.display(frame)
+                    status(frame.enhanceInfo, source.shouldEnhance(frame))
+                    complete(frame)
+                }
+                if source.shouldEnhance(frame) {
+                    let result = await source.enhance(frame, index: index) ?? frame
+                    guard !Task.isCancelled else { return }
+                    if result.isEnhanced { self?.display(result) }
+                    status(result.enhanceInfo, false)
                 }
             } catch {
                 guard !Task.isCancelled, let self else { return }
-                self.spinner.stopAnimating()
                 self.caption.text = "第 \(index + 1) 页\n\(error.localizedDescription)"
                 self.retry.isHidden = false
             }
@@ -511,10 +532,12 @@ private final class WebtoonCell: UICollectionViewCell {
     }
 
     private func display(_ frame: ImagePipeline.Frame) {
-        spinner.stopAnimating()
         caption.text = nil
         if tiles.count == frame.images.count {
-            for (tile, image) in zip(tiles, frame.images) { tile.image = image }
+            for (tile, image) in zip(tiles, frame.images) {
+                tile.image = image
+                tile.isHidden = false
+            }
         } else {
             tiles.forEach { $0.removeFromSuperview() }
             tiles = frame.images.map { image in

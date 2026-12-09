@@ -97,6 +97,7 @@ actor MetalUpscaler {
         }
 
         func render(_ image: CGImage, size: CGSize, submit: (MTLCommandBuffer) -> Bool) async -> RenderResult {
+            let started = CFAbsoluteTimeGetCurrent()
             let width = image.width, height = image.height
             guard width > 0, height > 0, width <= 1800, height <= 4096, width * height <= 6_000_000 else { return .frame(nil) }
             let maxOutputWidth = 1600, maxOutputHeight = 2560
@@ -143,13 +144,13 @@ actor MetalUpscaler {
             guard uploaded, !Task.isCancelled else { return .frame(nil) }
 
             var scaled = input
+            var usedMetalFX = false
             if scale > 1 {
                 var usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
                 #if canImport(MetalFX)
                 if let retainedScaler { usage.formUnion(retainedScaler.outputTextureUsage) }
                 #endif
                 guard let intermediate = texture(outWidth, outHeight, usage: usage, storage: .private) else { return .frame(nil) }
-                var usedMetalFX = false
                 #if canImport(MetalFX)
                 if let scaler = retainedScaler {
                     scaler.colorTexture = input
@@ -171,12 +172,24 @@ actor MetalUpscaler {
             guard submitted else { return .deferred }
             guard command.status == .completed, !Task.isCancelled else { return .frame(nil) }
 
+            let usedSpatialScaler = usedMetalFX
             let frame = await onIO { () -> ImagePipeline.Frame? in
+                func enhancedFrame(_ image: UIImage, backing: AnyObject? = nil) -> ImagePipeline.Frame {
+                    let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - started) * 1000).rounded()))
+                    let info: EnhanceInfo
+                    if scale == 1 {
+                        info = .metalSharpen(width: outWidth, height: outHeight, ms: ms)
+                    } else if usedSpatialScaler {
+                        info = .metalFX(inWidth: width, inHeight: height, outWidth: outWidth, outHeight: outHeight, ms: ms)
+                    } else {
+                        info = .metalFallback(inWidth: width, inHeight: height, outWidth: outWidth, outHeight: outHeight, ms: ms)
+                    }
+                    return ImagePipeline.Frame(images: [image], size: size, enhanceInfo: info, backing: backing)
+                }
                 if let buffer = result.pixelBuffer {
                     var image: CGImage?
                     if VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr, let image {
-                        return ImagePipeline.Frame(images: [UIImage(cgImage: image)], size: size, isEnhanced: true,
-                                                   backing: buffer)
+                        return enhancedFrame(UIImage(cgImage: image), backing: buffer)
                     }
                 }
                 var bytes = Data(count: stride * outHeight)
@@ -190,7 +203,7 @@ actor MetalUpscaler {
                                            bytesPerRow: stride, space: colorSpace, bitmapInfo: CGBitmapInfo(rawValue: bitmap),
                                            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
                 let prepared = UIImage(cgImage: output, scale: 1, orientation: .up)
-                return ImagePipeline.Frame(images: [prepared.preparingForDisplay() ?? prepared], size: size, isEnhanced: true)
+                return enhancedFrame(prepared.preparingForDisplay() ?? prepared)
             }
             return .frame(frame)
         }

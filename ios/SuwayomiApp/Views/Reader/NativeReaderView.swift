@@ -3,7 +3,44 @@ import UIKit
 
 @MainActor
 final class ReaderPosition: ObservableObject {
-    @Published var page = 0
+    private struct PageStatus: Equatable {
+        let info: EnhanceInfo
+        let pending: Bool
+    }
+
+    private var statuses: [Int: PageStatus] = [:]
+    private var mode: UpscaleMode?
+    private var route: ServerRoute?
+    @Published var page = 0 { didSet { refreshStatus() } }
+    @Published private(set) var statusText: String?
+    @Published private(set) var statusActive = false
+
+    func configure(mode: UpscaleMode, route: ServerRoute) {
+        guard self.mode != mode || self.route != route else { return }
+        self.mode = mode
+        self.route = route
+        clearStatuses()
+    }
+
+    func clearStatuses() {
+        statuses.removeAll()
+        refreshStatus()
+    }
+
+    func recordStatus(_ info: EnhanceInfo, pending: Bool, at index: Int) {
+        let status = PageStatus(info: info, pending: pending)
+        guard statuses[index] != status else { return }
+        statuses[index] = status
+        if index == page { refreshStatus() }
+    }
+
+    private func refreshStatus() {
+        let status = statuses[page]
+        let text = mode.flatMap { mode in status.map { $0.info.label(mode: mode, pending: $0.pending) } }
+        let active = status?.info.isEnhanced ?? false
+        if statusText != text { statusText = text }
+        if statusActive != active { statusActive = active }
+    }
 }
 
 @MainActor
@@ -30,10 +67,11 @@ final class ReaderSession: ObservableObject {
         revision = request
         loading = true
         failure = nil
-        state.flushProgress()
+        flushProgress(state)
         guard revision == request, !Task.isCancelled else { return }
         chapter = target
         paths = []
+        position.clearStatuses()
         finalImageReady = false
         readyPages.removeAll()
         do {
@@ -81,10 +119,16 @@ final class ReaderSession: ObservableObject {
         state.queueProgress(chapter: chapter, page: index, read: index == paths.count - 1 && finalImageReady, manga: manga)
         progress?.cancel()
         progress = Task {
-            try? await Task.sleep(for: .milliseconds(650))
+            try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled else { return }
             state.flushProgress()
         }
+    }
+
+    func flushProgress(_ state: AppState) {
+        progress?.cancel()
+        progress = nil
+        state.flushProgress()
     }
 
     func imageReady(_ index: Int, chapterID: Int, state: AppState) {
@@ -129,15 +173,15 @@ struct NativeReaderView: View {
                     let limit = max(2400, Int(geometry.size.width * UIScreen.main.scale * 1.8))
                     let source = ReaderImages(paths: session.paths, pipeline: state.images, client: state.client,
                                               user: username, route: state.route, limit: limit, chapterID: session.chapter.id, mode: upscaleMode,
-                                              longWidth: mode == .webtoon ? Int(ceil(geometry.size.width * UIScreen.main.scale * 2)) : nil)
+                                              longWidth: mode == .webtoon ? Int(ceil(geometry.size.width * UIScreen.main.scale * 1.25)) : nil)
                     if mode == .webtoon {
                         WebtoonReaderView(source: source, chapterID: session.chapter.id, index: targetPage ?? session.initialPage, jumpID: jumpID,
-                                          hasNext: session.adjacent(1) != nil, onPage: pageChanged, onImage: imageReady,
+                                          hasNext: session.adjacent(1) != nil, onPage: pageChanged, onImage: imageReady, onStatus: updateStatus,
                                           onToggle: { showHUD.toggle() }, onNext: { change(1) })
                             .ignoresSafeArea()
                     } else {
                         PagedReaderView(source: source, chapterID: session.chapter.id, index: targetPage ?? session.initialPage, jumpID: jumpID,
-                                        rtl: mode == .rtl, onPage: pageChanged, onImage: imageReady, onToggle: { showHUD.toggle() },
+                                        rtl: mode == .rtl, onPage: pageChanged, onImage: imageReady, onStatus: updateStatus, onToggle: { showHUD.toggle() },
                                         onBoundary: change)
                             .ignoresSafeArea()
                     }
@@ -156,13 +200,17 @@ struct NativeReaderView: View {
             _ = await neighbors
         }
         .onChange(of: awake, initial: true) { updateAwake() }
+        .onAppear { state.setReadingActive(true) }
+        .onChange(of: upscaleMode, initial: true) { session.position.configure(mode: upscaleMode, route: state.route) }
+        .onChange(of: state.route) { session.position.configure(mode: upscaleMode, route: state.route) }
         .onChange(of: scenePhase) {
             updateAwake()
-            if scenePhase != .active { state.flushProgress() }
+            if scenePhase != .active { session.flushProgress(state) }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            state.flushProgress()
+            state.setReadingActive(false)
+            session.flushProgress(state)
         }
     }
 
@@ -172,7 +220,7 @@ struct NativeReaderView: View {
                 readerButton("返回", icon: "chevron.backward", action: close)
                 VStack(alignment: .leading) {
                     Text(session.chapter.name ?? "章节").lineLimit(1)
-                    Text("\(state.route.rawValue) · \(upscaleMode.badge)").font(.caption2).foregroundStyle(.secondary)
+                    ReaderStatusLine(position: session.position, routeLabel: state.route.rawValue, fallbackBadge: upscaleMode.badge)
                 }
                 Spacer(minLength: 0)
                 Menu {
@@ -215,10 +263,35 @@ struct NativeReaderView: View {
 
     private func pageChanged(_ index: Int) { session.record(index, state: state) }
     private func imageReady(_ index: Int, chapterID: Int) { session.imageReady(index, chapterID: chapterID, state: state) }
+    private func updateStatus(_ index: Int, chapterID: Int, info: EnhanceInfo, pending: Bool) {
+        guard chapterID == session.chapter.id, session.paths.indices.contains(index) else { return }
+        session.position.configure(mode: upscaleMode, route: state.route)
+        session.position.recordStatus(info, pending: pending, at: index)
+    }
     private func updateAwake() { UIApplication.shared.isIdleTimerDisabled = awake && scenePhase == .active }
-    private func close() { state.flushProgress(); dismiss() }
+    private func close() {
+        state.setReadingActive(false)
+        session.flushProgress(state)
+        dismiss()
+    }
     private func open(_ chapter: Chapter) { targetPage = nil; Task { await session.load(chapter, state: state) } }
     private func change(_ delta: Int) { if let chapter = session.adjacent(delta) { open(chapter) } }
+}
+
+private struct ReaderStatusLine: View {
+    @ObservedObject var position: ReaderPosition
+    let routeLabel: String
+    let fallbackBadge: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if position.statusActive {
+                Circle().fill(.green).frame(width: 5, height: 5).accessibilityHidden(true)
+            }
+            Text("\(routeLabel) · \(position.statusText ?? fallbackBadge)")
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+        }
+    }
 }
 
 private struct ReaderPageSlider: View {
@@ -282,7 +355,7 @@ struct ReaderImages {
     }
 
     func enhance(_ original: ImagePipeline.Frame, index: Int, prefetch: Bool = false) async -> ImagePipeline.Frame? {
-        guard !Task.isCancelled, !original.isEnhanced else { return nil }
+        guard !Task.isCancelled, shouldEnhance(original) else { return nil }
         switch mode {
         case .off: return nil
         case .localMetal:
@@ -293,6 +366,10 @@ struct ReaderImages {
                                             client: client, identity: identity(index, enhanced: true), longWidth: longWidth,
                                             requireUpscaled: true)
         }
+    }
+
+    func shouldEnhance(_ frame: ImagePipeline.Frame) -> Bool {
+        !frame.isEnhanced && (mode == .serverAI || (mode == .localMetal && frame.metalEligible))
     }
 
     func prefetch(_ indexes: [Int], enhance requested: Set<Int>? = nil) -> [Int: Task<Void, Never>] {

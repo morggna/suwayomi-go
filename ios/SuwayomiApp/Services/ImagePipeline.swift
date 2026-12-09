@@ -2,21 +2,53 @@ import CryptoKit
 import ImageIO
 import UIKit
 
+enum EnhanceInfo: Equatable, Sendable {
+    case original(width: Int, height: Int, skipReason: String? = nil)
+    case metalFX(inWidth: Int, inHeight: Int, outWidth: Int, outHeight: Int, ms: Int)
+    case metalFallback(inWidth: Int, inHeight: Int, outWidth: Int, outHeight: Int, ms: Int)
+    case metalSharpen(width: Int, height: Int, ms: Int)
+    case serverAI(width: Int, height: Int)
+
+    var isEnhanced: Bool {
+        if case .original = self { return false }
+        return true
+    }
+
+    func label(mode: UpscaleMode, pending: Bool) -> String {
+        switch self {
+        case .metalFX(let w, let h, let outW, let outH, let ms):
+            return "MetalFX \(w)×\(h) → \(outW)×\(outH) · \(ms)ms"
+        case .metalFallback(let w, let h, let outW, let outH, let ms):
+            return "Metal 放大 \(w)×\(h) → \(outW)×\(outH) · \(ms)ms"
+        case .metalSharpen(let w, let h, let ms):
+            return "Metal 锐化 \(w)×\(h) · \(ms)ms"
+        case .serverAI(let w, let h):
+            return "服务端 AI 2× · \(w)×\(h)"
+        case .original(let w, let h, let reason):
+            if mode == .off { return "原图 · \(w)×\(h)" }
+            if pending { return "增强中… · \(w)×\(h)" }
+            if mode == .localMetal { return "未超分 · \(w)×\(h)（\(reason ?? "跳过")）" }
+            return "原图 · \(w)×\(h)（服务端未返回超分）"
+        }
+    }
+}
+
 final class ImagePipeline: @unchecked Sendable {
     enum Kind: String { case covers = "SuwayomiCovers", pages = "SuwayomiPages" }
     final class Frame: @unchecked Sendable {
         let images: [UIImage]
         let size: CGSize
         let metalEligible: Bool
-        let isEnhanced: Bool
+        let enhanceInfo: EnhanceInfo
+        var isEnhanced: Bool { enhanceInfo.isEnhanced }
         private let backing: AnyObject?
         var image: UIImage { images[0] }
 
-        init(images: [UIImage], size: CGSize, metalEligible: Bool = false, isEnhanced: Bool = false, backing: AnyObject? = nil) {
+        init(images: [UIImage], size: CGSize, metalEligible: Bool = false, enhanceInfo: EnhanceInfo, backing: AnyObject? = nil) {
             self.images = images
             self.size = size
             self.metalEligible = metalEligible
-            self.isEnhanced = isEnhanced
+            self.enhanceInfo = enhanceInfo
             self.backing = backing
         }
     }
@@ -35,7 +67,8 @@ final class ImagePipeline: @unchecked Sendable {
 
     init() {
         covers.totalCostLimit = 16 * 1024 * 1024
-        pages.totalCostLimit = 48 * 1024 * 1024
+        pages.totalCostLimit = 160 * 1024 * 1024
+        pages.countLimit = 24
         metalPages.totalCostLimit = 128 * 1024 * 1024
         metalPages.countLimit = 12
         memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -82,36 +115,29 @@ final class ImagePipeline: @unchecked Sendable {
         }
         return try await jobs.run("\(kind.rawValue)/\(route.id)/\(memoryKey)", prefetch: prefetch) {
             let location = self.folder(kind).appendingPathComponent(self.key(path, user: user, identity: identity))
-            let cached = self.disk.sync {
-                guard let size = try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                      size <= self.fileLimit else { return nil as Data? }
-                return try? Data(contentsOf: location)
-            }
+            let cached = await self.readDisk(location)
+            try Task.checkCancellation()
             var frame: Frame
             var downloaded: Data?
             if let cached, let decoded = try? await self.decode(cached, limit: limit, longWidth: longWidth) {
                 frame = decoded
             } else {
-                if cached != nil {
-                    self.disk.sync {
-                        try? FileManager.default.removeItem(at: location)
-                        self.diskEntries[kind]?[location] = nil
-                    }
-                }
                 try Task.checkCancellation()
                 let data = try await client.image(path, route: route, requireUpscaled: requireUpscaled)
                 frame = try await self.decode(data, limit: limit, longWidth: longWidth)
                 downloaded = data
             }
-            if requireUpscaled { frame = Frame(images: frame.images, size: frame.size, isEnhanced: true) }
+            if requireUpscaled {
+                frame = Frame(images: frame.images, size: frame.size,
+                              enhanceInfo: .serverAI(width: Int(frame.size.width), height: Int(frame.size.height)))
+            }
             try Task.checkCancellation()
             let cost = frame.images.reduce(0) { sum, image in sum + (image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0) }
-            self.disk.sync {
-                guard !Task.isCancelled else { return }
-                self.cache(kind).setObject(frame, forKey: memoryKey as NSString, cost: cost)
+            self.cache(kind).setObject(frame, forKey: memoryKey as NSString, cost: cost)
+            self.disk.async { [downloaded] in
                 if let data = downloaded {
                     try? FileManager.default.createDirectory(at: location.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    if self.evict(kind, reserving: data.count) {
+                    if self.evict(kind, reserving: data.count, replacing: location) {
                         if (try? data.write(to: location, options: [.atomic, .completeFileProtection])) != nil {
                             self.diskEntries[kind]?[location] = DiskEntry(size: data.count, date: .now)
                         }
@@ -122,6 +148,19 @@ final class ImagePipeline: @unchecked Sendable {
                 }
             }
             return frame
+        }
+    }
+
+    private func readDisk(_ location: URL) async -> Data? {
+        await withCheckedContinuation { continuation in
+            disk.async {
+                guard let size = try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      size <= self.fileLimit else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: try? Data(contentsOf: location))
+            }
         }
     }
 
@@ -137,13 +176,17 @@ final class ImagePipeline: @unchecked Sendable {
         guard original.metalEligible else { return original }
         let cacheKey = metalKey(path, user: user, route: route, chapterID: chapterID)
         if let cached = metalPages.object(forKey: cacheKey as NSString) { return cached }
-        return await metal.upscale(original, prefetch: prefetch) {
+        let frame = await metal.upscale(original, prefetch: prefetch) {
             self.metalPages.object(forKey: cacheKey as NSString)
         } store: { frame in
             if let image = frame.image.cgImage {
                 self.metalPages.setObject(frame, forKey: cacheKey as NSString, cost: image.bytesPerRow * image.height)
             }
         }
+        try Task.checkCancellation()
+        if frame !== original { return frame }
+        return Frame(images: original.images, size: original.size,
+                     enhanceInfo: .original(width: Int(original.size.width), height: Int(original.size.height), skipReason: "增强回退"))
     }
 
     func setReaderScrolling(_ active: Bool, owner: UUID) {
@@ -174,35 +217,37 @@ final class ImagePipeline: @unchecked Sendable {
             let scale = min(1, Double(edge) / longest)
             let large = originalPixels > 8_000_000 || originalPixels * scale * scale > 8_000_000
                 || displayHeight > 4096 || height > 4096
+            let animatedWebP = data.count > 20 && data[12..<16].elementsEqual("VP8X".utf8) && data[20] & 2 != 0
+            let rasterTypes = ["public.jpeg", "public.png", "org.webmproject.webp", "com.compuserve.gif"]
+            let skipReason: String?
+            if animatedWebP || CGImageSourceGetCount(source) > 1 { skipReason = "动图跳过" }
+            else if large || displayWidth > 1800 || displayHeight > 4096 || originalPixels > 6_000_000 { skipReason = "长图/超尺寸跳过" }
+            else if max(displayWidth, displayHeight) > edge { skipReason = "已高清跳过" }
+            else if !rasterTypes.contains((CGImageSourceGetType(source) as String?) ?? "") { skipReason = "不支持格式" }
+            else { skipReason = nil }
             if large {
                 let budgetEdge = max(1, Int(longest * sqrt(Double(pixelBudget) / originalPixels)))
                 let maximumEdge = min(edge, budgetEdge)
                 return try await withCheckedThrowingContinuation { continuation in
                     self.largeDecoder.async {
                         continuation.resume(with: Result {
-                            try autoreleasepool { try Self.render(data, edge: maximumEdge, split: longWidth != nil) }
+                            try autoreleasepool { try Self.render(data, edge: maximumEdge, split: longWidth != nil, skipReason: skipReason) }
                         })
                     }
                 }
             }
-            let animatedWebP = data.count > 20 && data[12..<16].elementsEqual("VP8X".utf8) && data[20] & 2 != 0
-            let rasterTypes = ["public.jpeg", "public.png", "org.webmproject.webp", "com.compuserve.gif"]
-            let eligible = displayWidth <= 1800 && displayHeight <= 4096 && originalPixels <= 6_000_000
-                && max(displayWidth, displayHeight) <= edge
-                && CGImageSourceGetCount(source) == 1 && !animatedWebP
-                && rasterTypes.contains((CGImageSourceGetType(source) as String?) ?? "")
-            return try Self.render(source, edge: edge, split: longWidth != nil, metalEligible: eligible)
+            return try Self.render(source, edge: edge, split: longWidth != nil, skipReason: skipReason)
         }.value
     }
 
-    private static func render(_ data: Data, edge: Int, split: Bool) throws -> Frame {
+    private static func render(_ data: Data, edge: Int, split: Bool, skipReason: String?) throws -> Frame {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw ServerError.message("图片无法解码。")
         }
-        return try render(source, edge: edge, split: split)
+        return try render(source, edge: edge, split: split, skipReason: skipReason)
     }
 
-    private static func render(_ source: CGImageSource, edge: Int, split: Bool, metalEligible: Bool = false) throws -> Frame {
+    private static func render(_ source: CGImageSource, edge: Int, split: Bool, skipReason: String?) throws -> Frame {
             guard let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -210,6 +255,8 @@ final class ImagePipeline: @unchecked Sendable {
                 kCGImageSourceThumbnailMaxPixelSize: edge
             ] as CFDictionary) else { throw ServerError.message("图片无法解码。") }
             let size = CGSize(width: decoded.width, height: decoded.height)
+            let reason = skipReason ?? (decoded.height > 4096 ? "长图/超尺寸跳过" : nil)
+            let enhanceInfo = EnhanceInfo.original(width: decoded.width, height: decoded.height, skipReason: reason)
             if split, decoded.height > 4096 {
                 let tiles = stride(from: 0, to: decoded.height, by: 2048).compactMap { top -> UIImage? in
                     let rect = CGRect(x: 0, y: top, width: decoded.width, height: min(2048, decoded.height - top))
@@ -218,8 +265,11 @@ final class ImagePipeline: @unchecked Sendable {
                               let bitmap = CGContext(data: nil, width: crop.width, height: crop.height,
                                                      bitsPerComponent: 8, bytesPerRow: 0,
                                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-                        bitmap.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+                                                     bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else { return nil }
+                        let bounds = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
+                        bitmap.setFillColor(gray: 1, alpha: 1)
+                        bitmap.fill(bounds)
+                        bitmap.draw(crop, in: bounds)
                         return bitmap.makeImage().map {
                             let image = UIImage(cgImage: $0)
                             return image.preparingForDisplay() ?? image
@@ -227,13 +277,13 @@ final class ImagePipeline: @unchecked Sendable {
                     }
                 }
                 guard tiles.count == (decoded.height + 2047) / 2048 else { throw ServerError.message("长图无法切分。") }
-                return Frame(images: tiles, size: size)
+                return Frame(images: tiles, size: size, enhanceInfo: enhanceInfo)
             }
             let image = UIImage(cgImage: decoded)
-            return Frame(images: [image.preparingForDisplay() ?? image], size: size, metalEligible: metalEligible)
+            return Frame(images: [image.preparingForDisplay() ?? image], size: size, metalEligible: reason == nil, enhanceInfo: enhanceInfo)
     }
 
-    private func evict(_ kind: Kind, reserving bytes: Int) -> Bool {
+    private func evict(_ kind: Kind, reserving bytes: Int, replacing location: URL) -> Bool {
         let limit = (kind == .covers ? 50 : 300) * 1024 * 1024
         if diskEntries[kind] == nil {
             let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
@@ -246,9 +296,9 @@ final class ImagePipeline: @unchecked Sendable {
             diskEntries[kind] = index
         }
         let entries = diskEntries[kind] ?? [:]
-        var total = entries.values.reduce(bytes) { $0 + $1.size }
+        var total = entries.values.reduce(bytes) { $0 + $1.size } - (entries[location]?.size ?? 0)
         guard total > limit else { return true }
-        for (url, entry) in entries.sorted(by: { $0.value.date < $1.value.date }) where total > limit * 9 / 10 {
+        for (url, entry) in entries.sorted(by: { $0.value.date < $1.value.date }) where url != location && total > limit * 9 / 10 {
             do {
                 try FileManager.default.removeItem(at: url)
                 diskEntries[kind]?[url] = nil

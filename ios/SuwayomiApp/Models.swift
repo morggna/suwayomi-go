@@ -51,7 +51,7 @@ struct MangaSource: Codable, Identifiable {
 struct SourcePage: Decodable { let mangas: [Manga]; let hasNextPage: Bool }
 enum SourceMode: String { case popular = "POPULAR", latest = "LATEST", search = "SEARCH" }
 
-struct Chapter: Codable, Identifiable {
+struct Chapter: Codable, Identifiable, Sendable {
     let id: Int
     let name: String?
     var isRead: Bool?
@@ -66,7 +66,7 @@ struct Chapter: Codable, Identifiable {
     var scanlator: String? = nil
 }
 
-struct ShelfTitle: Codable {
+struct ShelfTitle: Codable, Sendable {
     let id: Int
     let title: String
     let thumbnailUrl: String?

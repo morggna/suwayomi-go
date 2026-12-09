@@ -9,6 +9,7 @@ struct PagedReaderView: UIViewControllerRepresentable {
     let rtl: Bool
     let onPage: (Int) -> Void
     let onImage: (Int, Int) -> Void
+    let onStatus: (Int, Int, EnhanceInfo, Bool) -> Void
     let onToggle: () -> Void
     let onBoundary: (Int) -> Void
 
@@ -49,8 +50,13 @@ struct PagedReaderView: UIViewControllerRepresentable {
         private func page(_ index: Int) -> ZoomPageController? {
             guard input.source.paths.indices.contains(index) else { return nil }
             let chapter = input.chapterID
+            let source = input.source
             return ZoomPageController(index: index, source: input.source, onReady: { [weak self] in
                 self?.input.onImage(index, chapter)
+            }, onStatus: { [weak self] info, pending in
+                guard let self, self.input.chapterID == chapter,
+                      self.input.source.route == source.route, self.input.source.mode == source.mode else { return }
+                self.input.onStatus(index, chapter, info, pending)
             }) { [weak self] region in
                 guard let self, !self.turning, self.input.chapterID == chapter,
                       (self.controller?.viewControllers?.first as? ZoomPageController)?.index == index else { return }
@@ -126,6 +132,7 @@ private final class ZoomPageController: UIViewController, UIScrollViewDelegate {
     private let source: ReaderImages
     private let onTap: (Int) -> Void
     private let onReady: () -> Void
+    private let onStatus: (EnhanceInfo, Bool) -> Void
     private let scroll = UIScrollView()
     private let imageView = UIImageView()
     private var task: Task<Void, Never>?
@@ -134,11 +141,13 @@ private final class ZoomPageController: UIViewController, UIScrollViewDelegate {
     private let retry = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    init(index: Int, source: ReaderImages, onReady: @escaping () -> Void, onTap: @escaping (Int) -> Void) {
+    init(index: Int, source: ReaderImages, onReady: @escaping () -> Void,
+         onStatus: @escaping (EnhanceInfo, Bool) -> Void, onTap: @escaping (Int) -> Void) {
         self.index = index
         self.source = source
         self.onTap = onTap
         self.onReady = onReady
+        self.onStatus = onStatus
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -194,7 +203,10 @@ private final class ZoomPageController: UIViewController, UIScrollViewDelegate {
         task?.cancel()
         retry.isHidden = true
         let cached = source.memory(index)
-        if let cached { display(cached) }
+        if let cached {
+            display(cached)
+            guard source.shouldEnhance(cached) else { return }
+        }
         else {
             caption.text = "第 \(index + 1) 页 · 加载中…"
             spinner.startAnimating()
@@ -206,8 +218,11 @@ private final class ZoomPageController: UIViewController, UIScrollViewDelegate {
                 else { frame = try await source.load(index) }
                 guard !Task.isCancelled else { return }
                 if cached == nil { self?.display(frame) }
-                if let enhanced = await source.enhance(frame, index: index), enhanced !== frame, !Task.isCancelled {
-                    self?.display(enhanced, reportReady: false)
+                if source.shouldEnhance(frame) {
+                    let result = await source.enhance(frame, index: index) ?? frame
+                    guard !Task.isCancelled else { return }
+                    if result.isEnhanced { self?.display(result, reportReady: false) }
+                    else { self?.onStatus(result.enhanceInfo, false) }
                 }
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -222,6 +237,7 @@ private final class ZoomPageController: UIViewController, UIScrollViewDelegate {
         spinner.stopAnimating()
         caption.text = nil
         imageView.image = frame.image
+        onStatus(frame.enhanceInfo, reportReady && source.shouldEnhance(frame))
         if reportReady {
             fit()
             DispatchQueue.main.async { [weak self] in self?.onReady() }
