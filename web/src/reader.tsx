@@ -44,6 +44,8 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
   const [mode,setMode]=useState(localStorage.getItem('readingMode')||'webtoon'),[fit,setFit]=useState(initialFit),[upscale,setUpscale]=useState(localStorage.getItem('readerUpscale')!=='0'),[hud,setHUD]=useState(true);
   const [pages,setPages]=useState<string[]>([]),[chapter,setChapter]=useState<Chapter>(),[detail,setDetail]=useState<DetailData>(),[error,setError]=useState(''),[index,setIndex]=useState(0),[loaded,setLoaded]=useState<Record<number,string>>({});
   const root=useRef<HTMLDivElement>(null),jump=useRef(0),restore=useRef(false),seen=useRef(false);
+  const displayedPage=useRef<number|undefined>(undefined);
+  const onPageDisplay=useRef<((page:number)=>void)|undefined>(undefined);
   useEffect(()=>{
     let current=true;
     void gql<{fetchChapterPages:{chapter:Chapter;pages:string[]}}>('mutation($input:FetchChapterPagesInput!){fetchChapterPages(input:$input){chapter{id name lastPageRead isRead} pages}}',{input:{chapterId}}).then(({fetchChapterPages:r})=>{
@@ -81,14 +83,52 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
     return()=>{observer.disconnect();window.removeEventListener('scroll',trackVisible);cancelAnimationFrame(frame);};
   },[mode,pages]);
   useEffect(()=>{
-    if(mode==='webtoon')return;
-    const cancel: (()=>void)[]=[];
-    for(const path of pages.slice(index+1,index+3)){
-      if(upscale)cancel.push(prefetchImage(path,true));
-      if(!upscale||peekImage(path)?.status!=='1')cancel.push(prefetchImage(`${path}/raw`));
+    if(!pages[index])return;
+    const targets=[...pages.slice(index+1),...pages.slice(0,index).reverse()];
+    const running=new Set<ReturnType<typeof prefetchImage>>();
+    let cancelled=false;
+    let started=false;
+
+    async function warm(path:string) {
+      if(cancelled||peekImage(path))return;
+      const request=prefetchImage(path,true);
+      running.add(request);
+      await request.done;
+      running.delete(request);
     }
-    return ()=>cancel.forEach(abort=>abort());
-  },[mode,pages,index,upscale]);
+    async function warmRaw(paths:string[],concurrency:number) {
+      let next=0;
+      await Promise.all(Array.from({length:concurrency},async()=>{
+        while(!cancelled&&next<paths.length){
+          const path=paths[next++];
+          if(!upscale||peekImage(path)?.status!=='1')await warm(`${path}/raw`);
+        }
+      }));
+    }
+    async function warmChapter() {
+      if(!upscale){await warmRaw(targets,2);return;}
+      await warmRaw(pages.slice(index+1,index+4),2);
+      for(const path of targets){
+        if(cancelled)return;
+        await warm(path);
+      }
+    }
+    function start() {
+      if(started||cancelled)return;
+      started=true;
+      clearTimeout(timer);
+      void warmChapter();
+    }
+    const timer=setTimeout(start,300);
+    onPageDisplay.current=page=>{if(page===index)start();};
+    if(displayedPage.current===index)start();
+    return ()=>{
+      cancelled=true;
+      clearTimeout(timer);
+      onPageDisplay.current=undefined;
+      for(const abort of running)abort();
+    };
+  },[chapterId,pages,index,upscale]);
   const currentStatus=loaded[index];
   useEffect(()=>{
     if(!pages.length||currentStatus===undefined)return;
@@ -97,7 +137,7 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
   },[chapterId,index,pages.length,currentStatus]);
   function go(i:number){const next=Math.max(0,Math.min(i,pages.length-1));setIndex(next);if(mode==='webtoon')root.current?.querySelector(`[data-page="${next}"]`)?.scrollIntoView({block:'start'});}
   function switchMode(value:string){jump.current=index;restore.current=true;localStorage.setItem('readingMode',value);setMode(value);}
-  function toggleUpscale(){setLoaded({});localStorage.setItem('readerUpscale',upscale?'0':'1');setUpscale(x=>!x);}
+  function toggleUpscale(){displayedPage.current=undefined;setLoaded({});localStorage.setItem('readerUpscale',upscale?'0':'1');setUpscale(x=>!x);}
   function fullscreen(){void act(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();});}
   useEffect(()=>{
     const handle=(e:KeyboardEvent)=>{
@@ -109,14 +149,18 @@ function ChapterReader({mangaId,chapterId}:{mangaId:number;chapterId:number}){
     window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle);
   },[mode,index,pages.length]);
   const list=detail?.chapters.nodes||[],ordinal=list.findIndex(c=>c.id===chapterId),prev=ordinal>=0?list[ordinal+1]:undefined,next=ordinal>0?list[ordinal-1]:undefined;
-  const track=useCallback((i:number,status:string)=>setLoaded(old=>old[i]===status?old:{...old,[i]:status}),[]);
+  const track=useCallback((i:number,status:string)=>{
+    displayedPage.current=i;
+    onPageDisplay.current?.(i);
+    setLoaded(old=>old[i]===status?old:{...old,[i]:status});
+  },[]);
   return <div className="reader"><ErrorBox error={error}/>{error&&<Link className="button" to={`/manga/${mangaId}`}>返回漫画详情</Link>}{!error&&!pages.length&&<div className="reader-loading">正在准备章节…</div>}
     <div ref={root} className={`reader-scroll ${mode==='webtoon'?'scroll':'paged'} fit-${fit}`} onClick={e=>{
       if(e.target instanceof HTMLButtonElement)return;
       const fraction=e.clientX/window.innerWidth;if(fraction>1/3&&fraction<2/3)setHUD(x=>!x);else if(mode!=='webtoon')go(index+(fraction>2/3?1:-1)*(mode==='rtl'?-1:1));
     }}>{mode==='webtoon'?pages.map((p,i)=><Page key={p} path={p} index={i} upscale={upscale}
       active={i>=index-8&&i<=index+4} preview={i>=index-1&&i<=index+3}
-      enhance={i>=index-1&&i<=index+2} loaded={track}/>):pages[index]&&<Page key={pages[index]} path={pages[index]} index={index} active preview enhance upscale={upscale} loaded={track}/>}</div>
+      enhance={i===index} loaded={track}/>):pages[index]&&<Page key={pages[index]} path={pages[index]} index={index} active preview enhance upscale={upscale} loaded={track}/>}</div>
     {hud&&<><header className="reader-top"><Link className="button" to={`/manga/${mangaId}`} aria-label="返回详情"><ArrowLeft size={20}/></Link><div className="reader-title"><strong>{detail?.manga.title}</strong><small>{chapter?.name}</small></div><button className={upscale?'reader-on':''} onClick={toggleUpscale}><Sparkles size={16}/> {upscale?'超分 2×':'原图'}</button>{currentStatus&&<span className="pill">{currentStatus==='1'?'超分 2×':currentStatus==='0'?'原图':'跳过'}</span>}<select aria-label="阅读模式" value={mode} onChange={e=>switchMode(e.target.value)}>{readingModes.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select><select aria-label="阅读尺寸" value={fit} onChange={e=>{setFit(e.target.value);localStorage.setItem('readerFit',e.target.value);}}>{fitModes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select><button aria-label="全屏" onClick={fullscreen}><Maximize size={17}/></button></header>
       <footer className="reader-bottom">
         {prev?<Link rel="prev" className="button" to={`/manga/${mangaId}/chapter/${prev.id}`}><ChevronLeft size={17}/> 上一话</Link>:<button disabled>上一话</button>}

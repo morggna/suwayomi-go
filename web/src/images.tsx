@@ -6,6 +6,8 @@ type ImageEntry={url:string;status:string;size:number;references:number;key:stri
 const cache=new Map<string,ImageEntry>();
 type ImageJob={result:Promise<ImageEntry>;controller:AbortController;users:number;keepAlive:boolean};
 const pending=new Map<string,ImageJob>();
+const maxImages=256;
+const maxBytes=200*1024*1024;
 let total=0;
 
 function imageKey(path:string) {return `${session?.username || ''}:${path}`;}
@@ -41,7 +43,7 @@ function dispose(item:ImageEntry) {
 }
 function prune() {
   for (const item of cache.values()) {
-    if (cache.size<=120 && total<=88*1024*1024) break;
+    if (cache.size<=maxImages && total<=maxBytes) break;
     if (!item.references) dispose(item);
   }
 }
@@ -103,10 +105,10 @@ async function acquire(key:string,path:string,signal?:AbortSignal) {
   return item;
 }
 
-export function prefetchImage(path:string,abortable=false):()=>void {
+export function prefetchImage(path:string,abortable=false) {
   const controller=abortable?new AbortController():undefined;
-  void acquire(imageKey(path),path,controller?.signal).then(release,()=>{});
-  return ()=>controller?.abort();
+  const done=acquire(imageKey(path),path,controller?.signal).then(release,()=>{});
+  return Object.assign(()=>controller?.abort(),{done});
 }
 function release(item:ImageEntry) {
   item.references--;
