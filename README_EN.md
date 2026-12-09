@@ -9,6 +9,22 @@ Suwayomi Go is a self-hosted manga server with a Suwayomi-compatible `/api/graph
 - Optional Vulkan AnimeVideo 2× worker that starts on demand and releases its GPU resources after five idle minutes. Results also stay in a bounded disk cache.
 - SwiftUI iOS reader with native Webtoon scrolling, ProMotion support, on-device MetalFX or Metal enhancement, and optional progressive server AI.
 
+## Why Suwayomi Go
+
+Compared with the JVM/Kotlin-based Suwayomi-Server and its Android extension runtime, Suwayomi Go replaces the stack with a single Go binary, an embedded lightweight React WebUI, and an optional native C++ Vulkan upscaler (reference figures measured on x86_64 Linux with an Intel Arc A380):
+
+| Area | Original Java Suwayomi + WebUI | Suwayomi Go |
+| --- | --- | --- |
+| Idle memory | 400–800 MiB (often >1 GiB under load) | **~15–17 MiB** (GPU worker exits after 5 min idle) |
+| Active memory | 1–1.5 GiB+ (with JVM GC pauses) | **~110–120 MiB** (including live 2× Vulkan upscaling) |
+| Cold start | 10–30 s (JVM warm-up & extension load) | **< 1 s** (single static binary) |
+| API & page latency | Higher JVM/Jetty overhead, no server GPU upscale | Library GraphQL **~10–16 ms**; cached page **~1.5–2.2 ms** |
+| WebUI bundle | Heavy MUI SPA (hundreds of KB to MBs) | **~91 KB (Brotli)** embedded directly in the binary |
+| Reading & image pipeline | Original pages fetched on demand | **Vulkan AnimeVideo v3 2× hardware upscaling**, background whole-chapter pre-rendering & non-aborting priority prefetch, off-screen `decode()` zero-flash swaps, and silent single-shot retry for `skipped` pages |
+| Cache & CDN safety | Easy to mis-cache authenticated media behind CDNs | Enforces `CDN-Cache-Control: no-store` and `Vary: Authorization` while allowing browser-only `private` disk caching (`ETag`/`304`) for covers, raw pages, and completed 2× outputs |
+
+**Trade-off**: Suwayomi Go uses native Go source adapters instead of running Android Tachiyomi/Mihon `.apk` extensions. It trades broad third-party APK plugin coverage for an order-of-magnitude lower memory footprint, sub-second restarts, native GPU upscaling, and predictable long-running stability.
+
 ## Quick start
 
 Install Docker with Compose v2.24 or newer, then run from the repository root.

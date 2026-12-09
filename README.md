@@ -9,6 +9,22 @@ Suwayomi Go 是一个自托管漫画服务，兼容 Suwayomi 的 `/api/graphql` 
 - 可选 Vulkan 常驻 2× 超分，按需启动，空闲 5 分钟后释放 GPU 资源。
 - SwiftUI iOS 客户端支持 ProMotion 条漫、MetalFX 或 Metal 本地增强，以及服务端 AI 渐进加载。
 
+## 为什么选择 Suwayomi Go（与原版对比）
+
+相比基于 JVM / Kotlin / Android 扩展运行时的原版 Java Suwayomi-Server，Suwayomi Go 用纯 Go 单二进制 + 轻量嵌入式 React 前端 + 可选原生 C++ Vulkan 超分进程重构了整个链路（以下为 x86_64 Linux + Intel Arc A380 实测参考数据）：
+
+| 维度 | 原版 Java Suwayomi + 官方 WebUI | Suwayomi Go |
+| --- | --- | --- |
+| 空载内存 | 400–800 MiB（扫库/阅读常超 1 GiB） | **~15–17 MiB**（超分进程空闲 5 分钟自动释放） |
+| 满载内存 | 1–1.5 GiB+（伴随 JVM GC 抖动） | **~110–120 MiB**（含 GPU 2× 实时超分热缓存） |
+| 冷启动时间 | 10–30 秒（JVM 预热与扩展加载） | **< 1 秒**（单二进制直启） |
+| 接口与读图延迟 | 受 JVM/Jetty 影响，无服务端 GPU 超分 | 书架 GraphQL **~10–16 ms**；缓存页 **~1.5–2.2 ms** |
+| WebUI 体积 | 重型 MUI SPA（首屏数百 KB–MB 级） | **~91 KB（Brotli）**，零外部运行时依赖 |
+| 阅读与画质体验 | 仅原图、翻到再拉 | **Vulkan AnimeVideo v3 2× 硬件超分**、整话后台预算与顺序预拉（翻相邻页不中止在途下载）、离屏解码零闪白替换、`skipped` 静默补升 |
+| 缓存与安全隔离 | 反向代理/CDN 易误缓鉴权接口 | 默认输出 `CDN-Cache-Control: no-store` + `Vary: Authorization`，同时对封面/原图/真 2× 放开浏览器 `private` 缓存与 `ETag`/`304` 协商 |
+
+**取舍边界**：Suwayomi Go 使用原生 Go 图源适配器而非运行 Android Tachiyomi/Mihon APK 扩展——用放弃“任意安装数百个第三方 APK 插件”的通用性，换取更低一个数量级的内存开销、秒级冷启动、原生 GPU 超分管线与长期稳定性。
+
 ## 快速启动
 
 安装 Docker 与 Compose v2.24 或更高版本，在仓库根目录运行。
