@@ -68,7 +68,7 @@ actor SuwayomiClient {
         let epoch = generation
         let destination = ServerRoute(origin: server)
         if server.scheme == "http" {
-            var request = URLRequest(url: server.appendingPathComponent("api/v1/web/status"))
+            let request = URLRequest(url: server.appendingPathComponent("api/v1/web/status"))
             _ = try await fetch(request, token: nil)
             guard epoch == generation else { throw CancellationError() }
             let next = Credentials(accessToken: "", refreshToken: "", username: username, origin: server)
